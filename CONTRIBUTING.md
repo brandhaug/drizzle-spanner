@@ -22,6 +22,8 @@ npm run build -w drizzle-spanner-kit
 | Command                        | What it runs                                                        |
 | ------------------------------ | ------------------------------------------------------------------- |
 | `npm test`                     | Unit tests for both packages via `bun test` (SQL generation, no DB) |
+| `npm run test:changed`         | Unit tests affected by uncommitted edits (`bun test --changed`)     |
+| `npm run test:branch`          | Unit tests affected versus `origin/master`                          |
 | `npm run test:integration`     | Emulator integration tests (needs a running emulator; see below)    |
 | `npm run test:integration:bun` | Alias of `test:integration`                                         |
 | `npm run lint`                 | oxlint over the workspace (`npm run lint:fix` applies fixes)        |

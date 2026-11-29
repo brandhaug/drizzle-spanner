@@ -14,6 +14,11 @@ Default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-huma
 
 Single-context: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+## Testing
+
+- After a change, run `npm run test:changed` (unit tests affected by uncommitted edits); before opening a PR, run `npm run test:branch` (affected versus `origin/master`).
+- Run the full `npm test` once before finishing. CI always runs the full suite.
+
 ## Commit & Release Conventions
 
 - **All commits and PR titles must follow [Conventional Commits](https://www.conventionalcommits.org/)**: `type(scope): subject`, where `type` is one of `feat`, `fix`, `chore`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `revert`. Use `!` or a `BREAKING CHANGE:` footer for breaking changes.

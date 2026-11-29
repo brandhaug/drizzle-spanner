@@ -57,6 +57,8 @@
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test",
     "check:fix": "npm run lint:fix && npm run format",
     "test": "bun test tests/unit packages/drizzle-spanner-kit/tests/unit",
+    "test:changed": "bun test tests/unit packages/drizzle-spanner-kit/tests/unit --changed",
+    "test:branch": "bun test tests/unit packages/drizzle-spanner-kit/tests/unit --changed=origin/master",
     "check:types": "attw --pack . --profile esm-only && attw --pack packages/drizzle-spanner-kit --profile esm-only",
     "check:pack": "node scripts/check-pack.ts",
     "test:integration": "bun test tests/integration packages/drizzle-spanner-kit/tests/integration --timeout 180000",
