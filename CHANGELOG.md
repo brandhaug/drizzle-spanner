@@ -4,6 +4,16 @@ All notable changes to `drizzle-spanner` are recorded here. Both packages in
 this repository version and release in lockstep from a single `v<version>`
 tag; see [RELEASING.md](RELEASING.md).
 
+## [0.3.2](https://github.com/brandhaug/drizzle-spanner/compare/v0.3.1...v0.3.2) (2026-12-03)
+
+
+### Miscellaneous
+
+* **deps:** bump all-patch-updates dependencies ([#143](https://github.com/brandhaug/drizzle-spanner/issues/143)) ([3fde2fd](https://github.com/brandhaug/drizzle-spanner/commit/3fde2fd717bc1f2af2bbfeabc870c2b432bbf0d1))
+* **deps:** bump lint-staged from 17.6.1 to 17.6.2 ([#140](https://github.com/brandhaug/drizzle-spanner/issues/140)) ([0ab863f](https://github.com/brandhaug/drizzle-spanner/commit/0ab863f2c3015e0b5f4222a631d2bebf202f990c))
+* **deps:** bump lint-staged from 17.6.2 to 17.6.3 ([#145](https://github.com/brandhaug/drizzle-spanner/issues/145)) ([c6c91f6](https://github.com/brandhaug/drizzle-spanner/commit/c6c91f69b76c05714e28fc7bb733682ca1a9b2d9))
+* **test:** run only affected tests with --changed ([#144](https://github.com/brandhaug/drizzle-spanner/issues/144)) ([63e46a0](https://github.com/brandhaug/drizzle-spanner/commit/63e46a0d64c136b9bc8bf53fab5176af04e2a232))
+
 ## [0.3.1](https://github.com/brandhaug/drizzle-spanner/compare/v0.3.0...v0.3.1) (2026-11-24)
 
 
