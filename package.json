@@ -106,7 +106,7 @@
     "@google-cloud/spanner": "9.1.1",
     "@types/node": "26.6.11",
     "drizzle-orm": "1.0.0-rc.6",
-    "lint-staged": "17.6.3",
+    "lint-staged": "17.7.0",
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
     "oxlint-tsgolint": "7.0.2008",
