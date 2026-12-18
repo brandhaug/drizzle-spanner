@@ -4,6 +4,24 @@ All notable changes to `drizzle-spanner` are recorded here. Both packages in
 this repository version and release in lockstep from a single `v<version>`
 tag; see [RELEASING.md](RELEASING.md).
 
+## [0.3.2](https://github.com/brandhaug/drizzle-spanner/compare/v0.3.1...v0.3.2) (2026-12-18)
+
+
+### Features
+
+* **spanner:** support named schema tables and lossless timestamp strings ([#150](https://github.com/brandhaug/drizzle-spanner/issues/150)) ([2efccf2](https://github.com/brandhaug/drizzle-spanner/commit/2efccf23ff9a3dfb68e6a0da1e35bdb651246bf1))
+
+
+### Miscellaneous
+
+* **deps:** bump @arethetypeswrong/cli from 0.18.5 to 0.18.6 ([#148](https://github.com/brandhaug/drizzle-spanner/issues/148)) ([a60b757](https://github.com/brandhaug/drizzle-spanner/commit/a60b75782e99207f0d690a4336cd67201aef58de))
+* **deps:** bump @types/node from 26.6.11 to 26.6.12 ([#147](https://github.com/brandhaug/drizzle-spanner/issues/147)) ([74f40ee](https://github.com/brandhaug/drizzle-spanner/commit/74f40ee0c303d7f43a46b04fd7bced88a3ea1a86))
+* **deps:** bump all-patch-updates dependencies ([#143](https://github.com/brandhaug/drizzle-spanner/issues/143)) ([3fde2fd](https://github.com/brandhaug/drizzle-spanner/commit/3fde2fd717bc1f2af2bbfeabc870c2b432bbf0d1))
+* **deps:** bump lint-staged from 17.6.1 to 17.6.2 ([#140](https://github.com/brandhaug/drizzle-spanner/issues/140)) ([0ab863f](https://github.com/brandhaug/drizzle-spanner/commit/0ab863f2c3015e0b5f4222a631d2bebf202f990c))
+* **deps:** bump lint-staged from 17.6.2 to 17.6.3 ([#145](https://github.com/brandhaug/drizzle-spanner/issues/145)) ([c6c91f6](https://github.com/brandhaug/drizzle-spanner/commit/c6c91f69b76c05714e28fc7bb733682ca1a9b2d9))
+* **deps:** bump lint-staged from 17.6.3 to 17.7.0 ([#146](https://github.com/brandhaug/drizzle-spanner/issues/146)) ([cf10261](https://github.com/brandhaug/drizzle-spanner/commit/cf102618522d0a3f46648b18993b206929906956))
+* **test:** run only affected tests with --changed ([#144](https://github.com/brandhaug/drizzle-spanner/issues/144)) ([63e46a0](https://github.com/brandhaug/drizzle-spanner/commit/63e46a0d64c136b9bc8bf53fab5176af04e2a232))
+
 ## [0.3.1](https://github.com/brandhaug/drizzle-spanner/compare/v0.3.0...v0.3.1) (2026-11-24)
 
 
