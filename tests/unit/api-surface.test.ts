@@ -96,6 +96,8 @@ const PUBLIC_EXPORTS = [
   'SpannerTable',
   'SpannerTimestamp',
   'SpannerTimestampBuilder',
+  'SpannerTimestampString',
+  'SpannerTimestampStringBuilder',
   'SpannerTokenlist',
   'SpannerTokenlistBuilder',
   'SpannerTransaction',

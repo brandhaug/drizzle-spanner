@@ -1,7 +1,7 @@
 import { is } from 'drizzle-orm/entity'
 import { validateSchemaEntities } from './schema-validation.js'
 import { SQL } from 'drizzle-orm/sql'
-import { getTableName } from 'drizzle-orm/table'
+import { getTableName, getTableSchema } from 'drizzle-orm/table'
 import { getColumns } from 'drizzle-orm/utils'
 import {
   CheckBuilder,
@@ -12,8 +12,7 @@ import {
   PrimaryKeyBuilder,
   SpannerDialect,
   SpannerSequence,
-  SpannerTable,
-  SpannerTimestamp
+  SpannerTable
 } from 'drizzle-spanner'
 import { getTableExtraConfig } from 'drizzle-spanner/internal'
 import { type SpannerColumn, type SpannerExtraConfigColumn } from 'drizzle-spanner'
@@ -86,7 +85,10 @@ function serializeColumn(tableName: string, column: SpannerColumn<any>): ColumnE
     default: column.default === undefined ? null : renderDefault(column.default),
     generated: renderGenerated(column),
     generatedIdentity: column.generatedIdentity !== undefined,
-    allowCommitTimestamp: is(column, SpannerTimestamp) && column.allowCommitTimestamp
+    allowCommitTimestamp:
+      column.getSQLType() === 'TIMESTAMP' &&
+      'allowCommitTimestamp' in column &&
+      column.allowCommitTimestamp === true
   }
 }
 
@@ -150,14 +152,21 @@ function serializeForeignKey(
     table: tableName,
     name: name ?? `fk_${tableName}_${columnNames.join('_')}`,
     columns: columnNames,
-    foreignTable: getTableName(foreignTable),
+    foreignTable: defaultSchemaName(foreignTable),
     foreignColumns: foreignColumns.map((column) => column.name),
     onDelete
   }
 }
 
+function defaultSchemaName(table: SpannerTable): string {
+  if (getTableSchema(table) !== undefined) {
+    throw new Error('drizzle-spanner-kit cannot manage tables in a named schema')
+  }
+  return getTableName(table)
+}
+
 function serializeTable(table: SpannerTable): Array<SpannerEntity> {
-  const tableName = getTableName(table)
+  const tableName = defaultSchemaName(table)
   const extraConfig = getTableExtraConfig(table)
 
   const entities: Array<SpannerEntity> = []
@@ -169,7 +178,7 @@ function serializeTable(table: SpannerTable): Array<SpannerEntity> {
   for (const entry of extraConfig) {
     if (is(entry, InterleaveBuilder)) {
       interleaveConfig = {
-        parent: getTableName(entry.parent),
+        parent: defaultSchemaName(entry.parent),
         onDelete: entry.config.onDelete ?? 'noAction'
       }
     } else if (is(entry, IndexBuilder)) {

@@ -73,6 +73,28 @@ const db = drizzle(database)
 const rows = await db.select().from(singers)
 ```
 
+### Named schemas and timestamps
+
+Use `schema.table` for a table in an existing named schema. Each part is quoted
+separately. The default `timestamp()` maps to a JavaScript Date with millisecond
+precision. Choose string mode for RFC 3339 values with up to nine fractional digits.
+
+```ts
+const samples = spannerTable('inventory.samples', {
+  id: string('id', { length: 36 }).primaryKey(),
+  observedAt: timestamp('observed_at', { mode: 'string' }).notNull()
+})
+
+await db.insert(samples).values({
+  id: 'sample-1',
+  observedAt: '2026-01-02T03:04:05.123456789Z'
+})
+```
+
+Queries and buffered mutations support named schemas. Keep those tables out
+of the schema exports passed to drizzle-spanner-kit, which manages only the
+default schema.
+
 ### Primary keys
 
 Spanner has no auto-increment, and monotonically increasing keys hotspot its
@@ -145,6 +167,11 @@ runs on a read-only snapshot instead, which costs one BeginTransaction round
 trip and takes an exact staleness or a read timestamp, not `maxStaleness` or
 `minReadTimestamp`. Inside a transaction the driver may retry the whole callback, so `withSignal`
 is not offered there.
+
+Give cancellable reads a deadline, for example with
+`AbortSignal.any([request.signal, AbortSignal.timeout(5_000)])`. The 9.1.1
+driver's snapshot stream can retry a transient failure until the signal
+aborts, even when the caller has stopped waiting.
 
 ```ts
 const rows = await db
@@ -223,7 +250,9 @@ interleaved children.
 ## Transactions
 
 `db.transaction` runs a read-write transaction through the driver's retry
-loop:
+loop. A resolved callback commits, including one that returns an error value
+such as `Result.err(...)`. Throw inside the callback to roll back and translate
+the exception back into a domain error outside the transaction.
 
 ```ts
 await db.transaction(

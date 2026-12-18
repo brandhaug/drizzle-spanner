@@ -6,6 +6,8 @@ import { type SpannerTypeHint } from '../type-hints.js'
 import { SpannerColumn, SpannerColumnBuilder } from './common.js'
 
 export interface SpannerTimestampConfig {
+  /** Use RFC 3339 strings to preserve fractional seconds beyond milliseconds. */
+  mode?: 'date' | 'string'
   /** Declares `OPTIONS (allow_commit_timestamp = true)` in DDL; pairs with the `commitTimestamp()` sentinel. */
   allowCommitTimestamp?: boolean
 }
@@ -21,7 +23,10 @@ export class SpannerTimestampBuilder extends SpannerColumnBuilder<
 > {
   static override readonly [entityKind]: string = 'SpannerTimestampBuilder'
 
-  constructor(name: string, config?: SpannerTimestampConfig) {
+  constructor(
+    name: string,
+    config?: Pick<SpannerTimestampConfig, 'allowCommitTimestamp'>
+  ) {
     super(name, 'object date', 'SpannerTimestamp')
     this.config.allowCommitTimestamp = config?.allowCommitTimestamp ?? false
   }
@@ -32,17 +37,11 @@ export class SpannerTimestampBuilder extends SpannerColumnBuilder<
   }
 }
 
-export class SpannerTimestamp extends SpannerColumn<
-  ColumnBaseConfig<'object date'>,
-  { allowCommitTimestamp: boolean }
-> {
-  static override readonly [entityKind]: string = 'SpannerTimestamp'
-
-  readonly allowCommitTimestamp: boolean
-
-  constructor(table: SpannerTable, config: SpannerTimestampBuilder['config']) {
-    super(table, config)
-    this.allowCommitTimestamp = config.allowCommitTimestamp
+abstract class TimestampColumn<
+  T extends 'object date' | 'string timestamp'
+> extends SpannerColumn<ColumnBaseConfig<T>, { allowCommitTimestamp: boolean }> {
+  get allowCommitTimestamp(): boolean {
+    return this.config.allowCommitTimestamp
   }
 
   getSQLType(): string {
@@ -52,6 +51,10 @@ export class SpannerTimestamp extends SpannerColumn<
   typeHint(): SpannerTypeHint {
     return 'timestamp'
   }
+}
+
+export class SpannerTimestamp extends TimestampColumn<'object date'> {
+  static override readonly [entityKind]: string = 'SpannerTimestamp'
 
   override mapFromDriverValue = (value: unknown): Date | null => {
     if (value === null) {
@@ -67,10 +70,61 @@ export class SpannerTimestamp extends SpannerColumn<
   }
 }
 
-/** `TIMESTAMP` — absolute point in time; decodes to a plain `Date`. */
+export interface SpannerTimestampStringBuilderConfig extends ColumnBuilderBaseConfig<'string timestamp'> {
+  data: string
+  driverParam: string
+}
+
+export class SpannerTimestampStringBuilder extends SpannerColumnBuilder<
+  SpannerTimestampStringBuilderConfig,
+  { allowCommitTimestamp: boolean }
+> {
+  static override readonly [entityKind]: string = 'SpannerTimestampStringBuilder'
+
+  constructor(
+    name: string,
+    config?: Pick<SpannerTimestampConfig, 'allowCommitTimestamp'>
+  ) {
+    super(name, 'string timestamp', 'SpannerTimestampString')
+    this.config.allowCommitTimestamp = config?.allowCommitTimestamp ?? false
+  }
+
+  /** @internal */
+  build(table: SpannerTable): SpannerTimestampString {
+    return new SpannerTimestampString(table, this.config)
+  }
+}
+
+export class SpannerTimestampString extends TimestampColumn<'string timestamp'> {
+  static override readonly [entityKind]: string = 'SpannerTimestampString'
+
+  override mapFromDriverValue = (value: unknown): string | null => {
+    if (value === null) {
+      return null
+    }
+    // PreciseDate overrides toISOString() to retain all nine fractional digits.
+    return value instanceof Date ? value.toISOString() : String(value)
+  }
+}
+
+/** TIMESTAMP decodes to a plain Date by default, or an RFC 3339 string. */
+export function timestamp(
+  name: string,
+  config?: SpannerTimestampConfig & { mode?: 'date' }
+): SpannerTimestampBuilder
+export function timestamp(
+  name: string,
+  config: SpannerTimestampConfig & { mode: 'string' }
+): SpannerTimestampStringBuilder
+export function timestamp(
+  name: string,
+  config: SpannerTimestampConfig
+): SpannerTimestampBuilder | SpannerTimestampStringBuilder
 export function timestamp(
   name: string,
   config?: SpannerTimestampConfig
-): SpannerTimestampBuilder {
-  return new SpannerTimestampBuilder(name, config)
+): SpannerTimestampBuilder | SpannerTimestampStringBuilder {
+  return config?.mode === 'string'
+    ? new SpannerTimestampStringBuilder(name, config)
+    : new SpannerTimestampBuilder(name, config)
 }

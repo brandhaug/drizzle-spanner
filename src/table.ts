@@ -148,6 +148,11 @@ function validateInterleavePrefix(
   }
 }
 
+type LocalName<T extends string> = T extends `${string}.${infer Name}` ? Name : T
+type SchemaName<T extends string> = T extends `${infer Schema}.${string}`
+  ? Schema
+  : undefined
+
 /**
  * `TExtraConfig` is inferred from the entries the callback returns and fed back
  * into their own element constraint, which is what lets an `interleaveInParent`
@@ -164,13 +169,22 @@ export function spannerTable<
   columns: TColumnsMap,
   extraConfig?: (self: BuildSpannerExtraConfigColumns<TColumnsMap>) => TExtraConfig
 ): SpannerTableWithColumns<{
-  name: TTableName
-  schema: undefined
+  name: LocalName<TTableName>
+  schema: SchemaName<TTableName>
   isAlias: false
-  columns: BuildSpannerColumns<TTableName, TColumnsMap>
+  columns: BuildSpannerColumns<LocalName<TTableName>, TColumnsMap>
   dialect: 'spanner'
 }> {
-  const rawTable = new SpannerTable(name, undefined, name)
+  const [first, second, extra] = name.split('.')
+  if (!first || second === '' || extra !== undefined) {
+    throw new Error('spannerTable requires a table name or schema.table')
+  }
+  const localName = second ?? first
+  const rawTable = new SpannerTable(
+    localName,
+    second === undefined ? undefined : first,
+    localName
+  )
 
   const builtColumns: SpannerColumns = {}
   const builtExtraConfigColumns: Record<string, SpannerExtraConfigColumn> = {}
@@ -201,10 +215,10 @@ export function spannerTable<
   }
 
   return table as unknown as SpannerTableWithColumns<{
-    name: TTableName
-    schema: undefined
+    name: LocalName<TTableName>
+    schema: SchemaName<TTableName>
     isAlias: false
-    columns: BuildSpannerColumns<TTableName, TColumnsMap>
+    columns: BuildSpannerColumns<LocalName<TTableName>, TColumnsMap>
     dialect: 'spanner'
   }>
 }

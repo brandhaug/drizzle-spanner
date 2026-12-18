@@ -1,12 +1,11 @@
 import { entityKind } from 'drizzle-orm/entity'
 import { type SQL } from 'drizzle-orm/sql'
-import { type InferSelectModel } from 'drizzle-orm/table'
+import { getTableUniqueName, type InferSelectModel } from 'drizzle-orm/table'
 import { type SpannerDeleteConfig, type SpannerDialect } from '../dialect.js'
 import { type SpannerMutationSink } from '../mutations.js'
 import { whereToPrimaryKey } from '../mutations.js'
 import { type SpannerSession } from '../session.js'
 import { type AnySpannerTable } from '../table.js'
-import { TableName } from '../symbols.js'
 import { SpannerFilteredDmlBase } from './query-base.js'
 import { type SelectResultFields, type SpannerSelectedFields } from './select.js'
 
@@ -45,6 +44,6 @@ export class SpannerDelete<
     this.assertNoReturningInMutation()
     const { table, where } = this.config
     const key = whereToPrimaryKey(table, where, 'delete')
-    sink.deleteRows(table[TableName], [key.values])
+    sink.deleteRows(getTableUniqueName(table), [key.values])
   }
 }

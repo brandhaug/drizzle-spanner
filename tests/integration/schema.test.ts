@@ -72,6 +72,8 @@ let harness: EmulatorHarness
 
 beforeAll(async () => {
   harness = await startEmulator([
+    'CREATE SCHEMA inventory',
+    'CREATE TABLE inventory.items (id STRING(36) NOT NULL, observed_at TIMESTAMP NOT NULL) PRIMARY KEY (id)',
     `CREATE TABLE every_type (
       id STRING(36) NOT NULL,
       text STRING(MAX),
@@ -300,5 +302,43 @@ describe('composite primary keys and interleaving', () => {
     // ON DELETE CASCADE: deleting the parent removes interleaved children.
     await db.delete(singers).where(eq(singers.singerId, 's1'))
     expect(await db.$count(albums)).toBe(0)
+  })
+})
+
+describe('named schemas and precise timestamps', () => {
+  const items = spannerTable('inventory.items', {
+    id: string('id', { length: 36 }).primaryKey(),
+    at: timestamp('observed_at', { mode: 'string' }).notNull()
+  })
+  it('round-trips all nine fractional digits through parameters, rows and streams', async () => {
+    const { db } = harness
+    const row = { id: 'precise', at: '2026-01-02T03:04:05.123456789Z' }
+    await db.insert(items).values(row)
+    const rows = await db.select().from(items).where(eq(items.at, row.at))
+    const exact: Equal<typeof rows, Array<typeof row>> = true
+    expect(exact).toBe(true)
+    expect(rows).toEqual([row])
+    expect(await db.select().from(items).withSignal(AbortSignal.timeout(5000))).toEqual(
+      [row]
+    )
+    await db.delete(items).where(eq(items.id, row.id))
+  })
+  it('targets the qualified table for buffered mutations', async () => {
+    const { db } = harness
+    const row = { id: 'buffered', at: '2026-01-02T03:04:05.987654321Z' }
+    await db.transaction(
+      async (tx) => {
+        await tx.insert(items).values(row)
+      },
+      { mode: 'bufferedMutations' }
+    )
+    expect(await db.select().from(items).where(eq(items.id, row.id))).toEqual([row])
+    await db.transaction(
+      async (tx) => {
+        await tx.delete(items).where(eq(items.id, row.id))
+      },
+      { mode: 'bufferedMutations' }
+    )
+    expect(await db.select().from(items).where(eq(items.id, row.id))).toEqual([])
   })
 })

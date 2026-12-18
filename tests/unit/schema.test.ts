@@ -140,6 +140,26 @@ describe('remaining column types', () => {
     expect((decoded as Date).toISOString()).toBe('2026-07-29T10:00:00.000Z')
   })
 
+  it('keeps the driver timestamp precision in string mode and the existing Date default', async () => {
+    const { timestamp } = await import('../../src/index.js')
+    const t = spannerTable('events', {
+      at: timestamp('at', { mode: 'string' }),
+      plain: timestamp('plain')
+    })
+    const instant = '2026-01-02T03:04:05.123456789Z'
+    class Precise extends Date {
+      override toISOString() {
+        return instant
+      }
+    }
+    const value = new Precise(instant)
+    expect(t.at.mapFromDriverValue(value)).toBe(instant)
+    expect(t.at.mapFromDriverValue(instant)).toBe(instant)
+    expect(t.at.mapFromDriverValue(null)).toBeNull()
+    expect(t.at.mapToDriverValue(instant)).toBe(instant)
+    expect(t.plain.mapFromDriverValue(value)).toEqual(new Date(instant))
+  })
+
   it('timestamp records the allowCommitTimestamp DDL option', async () => {
     const { timestamp } = await import('../../src/index.js')
     const t = spannerTable('t', {
