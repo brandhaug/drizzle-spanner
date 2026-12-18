@@ -60,6 +60,14 @@ const relations = defineRelations({ singers, albums, tracks }, (r) => ({
 const db = drizzle.mock({ relations })
 
 describe('relational queries: golden SQL', () => {
+  it('keeps the schema on the table when the query uses an alias', () => {
+    const items = spannerTable('inventory.items', { id: int64('id').primaryKey() })
+    const inventory = drizzle.mock({ relations: defineRelations({ items }) })
+    expect(inventory.query.items.findMany().toSQL().sql).toBe(
+      'select `d0`.`id` as `id` from `inventory`.`items` as `d0`'
+    )
+  })
+
   it('compiles a nested collection to a correlated ARRAY(SELECT AS STRUCT ...)', () => {
     const query = db.query.singers.findMany({ with: { albums: true } })
     expect(query.toSQL().sql).toBe(

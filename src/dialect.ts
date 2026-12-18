@@ -140,7 +140,10 @@ export class SpannerDialect {
         escapeName: this.escapeName.bind(this),
         escapeParam: this.escapeParam.bind(this),
         escapeString: this.escapeString.bind(this),
-        invokeSource
+        // GoogleSQL scopes columns to the table's implicit alias. Drizzle's
+        // mssql-check mode omits schema prefixes on columns only, keeping
+        // schema.table in FROM and DML targets. Index expressions stay bare.
+        invokeSource: invokeSource ?? 'mssql-check'
       },
       this.prepareTyping
     )

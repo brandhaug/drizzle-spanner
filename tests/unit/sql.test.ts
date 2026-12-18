@@ -200,3 +200,20 @@ describe('parameter type hints', () => {
     expect(query.typings).toEqual<Array<string>>(['string', 'int64', 'timestamp'])
   })
 })
+
+describe('named schemas', () => {
+  const items = spannerTable('inventory.items', { id: int64('id').primaryKey() })
+  it('qualifies the table but uses its implicit alias for column expressions', () => {
+    expect(db.select().from(items).where(eq(items.id, 1)).toSQL().sql).toBe(
+      'select `items`.`id` from `inventory`.`items` where `items`.`id` = @p0'
+    )
+    expect(db.delete(items).where(eq(items.id, 1)).toSQL().sql).toBe(
+      'delete from `inventory`.`items` where `items`.`id` = @p0'
+    )
+  })
+  it('rejects incomplete and multi-part paths', () => {
+    for (const path of ['.items', 'inventory.', 'a.b.c']) {
+      expect(() => spannerTable(path, { id: int64('id') })).toThrow(/schema/i)
+    }
+  })
+})

@@ -122,6 +122,7 @@ describe('serializeSchema: columns', () => {
     const t = spannerTable('features', {
       id: int64('id').generatedAsIdentity().primaryKey(),
       updatedAt: timestamp('updated_at', { allowCommitTimestamp: true }),
+      precise: timestamp('precise', { mode: 'string', allowCommitTimestamp: true }),
       title: string('title', { length: 'max' }),
       titleTokens: tokenlist('title_tokens').generatedAlwaysAs(
         sql`TOKENIZE_FULLTEXT(title)`
@@ -134,6 +135,10 @@ describe('serializeSchema: columns', () => {
       generatedIdentity: true
     })
     expect(columns.find((column) => column.name === 'updated_at')).toMatchObject({
+      allowCommitTimestamp: true
+    })
+    expect(columns.find((column) => column.name === 'precise')).toMatchObject({
+      type: 'TIMESTAMP',
       allowCommitTimestamp: true
     })
     expect(columns.find((column) => column.name === 'title_tokens')).toMatchObject({
@@ -329,4 +334,9 @@ describe('createSnapshot', () => {
     expect(snapshot.renames).toEqual(['t.a->t.b'])
     expect(snapshot.ddl).toEqual(ddl)
   })
+})
+
+it('rejects named schemas instead of managing their tables in the default schema', () => {
+  const items = spannerTable('inventory.items', { id: int64('id').primaryKey() })
+  expect(() => serializeSchema({ items })).toThrow(/named schema/i)
 })

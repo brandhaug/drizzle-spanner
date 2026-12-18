@@ -1,13 +1,17 @@
 import { entityKind } from 'drizzle-orm/entity'
 import { type Param, type SQL } from 'drizzle-orm/sql'
-import { type InferInsertModel, type InferSelectModel } from 'drizzle-orm/table'
+import {
+  getTableUniqueName,
+  type InferInsertModel,
+  type InferSelectModel
+} from 'drizzle-orm/table'
 import { type SpannerDialect, type SpannerInsertConfig } from '../dialect.js'
 import { SpannerInvalidArgumentError } from '../errors.js'
 import { type SpannerMutationSink } from '../mutations.js'
 import { toMutationRow } from '../mutations.js'
 import { type SpannerSession } from '../session.js'
 import { type AnySpannerTable } from '../table.js'
-import { TableColumns, TableName } from '../symbols.js'
+import { TableColumns } from '../symbols.js'
 import { mapRowToParams, SpannerDmlBase } from './query-base.js'
 import { type SelectResultFields, type SpannerSelectedFields } from './select.js'
 
@@ -111,9 +115,9 @@ export class SpannerInsert<
     }
     const rows = values.map((row) => toMutationRow(this.dialect, table, row))
     if (conflictAction === 'update') {
-      sink.upsert(table[TableName], rows)
+      sink.upsert(getTableUniqueName(table), rows)
     } else {
-      sink.insert(table[TableName], rows)
+      sink.insert(getTableUniqueName(table), rows)
     }
   }
 }
