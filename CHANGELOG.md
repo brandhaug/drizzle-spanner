@@ -4,6 +4,13 @@ All notable changes to `drizzle-spanner` are recorded here. Both packages in
 this repository version and release in lockstep from a single `v<version>`
 tag; see [RELEASING.md](RELEASING.md).
 
+## [0.3.3](https://github.com/brandhaug/drizzle-spanner/compare/v0.3.2...v0.3.3) (2026-12-19)
+
+
+### Features
+
+* **spanner:** add caller-managed transaction scopes, forceIndex, array inUnnest and stream retry bounds ([#151](https://github.com/brandhaug/drizzle-spanner/issues/151)) ([7d84ad2](https://github.com/brandhaug/drizzle-spanner/commit/7d84ad2edc33f51e89c64ecf5030c511fc9c36f0))
+
 ## [0.3.2](https://github.com/brandhaug/drizzle-spanner/compare/v0.3.1...v0.3.2) (2026-12-18)
 
 
