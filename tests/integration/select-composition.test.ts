@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test'
-import { eq, isNotNull } from 'drizzle-orm/sql/expressions'
+import { aliasedTable } from 'drizzle-orm/alias'
+import { and, eq, isNotNull } from 'drizzle-orm/sql/expressions'
 import { sql } from 'drizzle-orm/sql'
-import { bool, inUnnest, spannerTable, string, timestamp } from '../../src/index.js'
+import {
+  bool,
+  forceIndex,
+  inUnnest,
+  spannerTable,
+  string,
+  timestamp
+} from '../../src/index.js'
 import { type SpannerSqlRequest } from '../../src/index.js'
 import { type EmulatorHarness } from './harness.js'
 import { rejectionOf } from '../rejection.js'
@@ -23,7 +31,8 @@ const runs = spannerTable('runs', {
   id: string('id', { length: 36 }).primaryKey(),
   source: string('source', { length: 'max' }).notNull(),
   verifiedAt: timestamp('verified_at').notNull(),
-  publishedAt: timestamp('published_at')
+  publishedAt: timestamp('published_at'),
+  tags: string('tags', { length: 'max' }).array()
 })
 
 let harness: EmulatorHarness
@@ -41,8 +50,10 @@ beforeAll(async () => {
       id STRING(36) NOT NULL,
       source STRING(MAX) NOT NULL,
       verified_at TIMESTAMP NOT NULL,
-      published_at TIMESTAMP
-    ) PRIMARY KEY (id)`
+      published_at TIMESTAMP,
+      tags ARRAY<STRING(MAX)>
+    ) PRIMARY KEY (id)`,
+    `CREATE INDEX idx_runs_source ON runs(source)`
   ])
   const { db } = harness
   await db.insert(current).values([
@@ -58,25 +69,29 @@ beforeAll(async () => {
       id: 'r1',
       source: 'brreg',
       verifiedAt: new Date('2026-11-01T00:00:00Z'),
-      publishedAt: new Date('2026-11-01T01:00:00Z')
+      publishedAt: new Date('2026-11-01T01:00:00Z'),
+      tags: ['nordic', 'primary']
     },
     {
       id: 'r2',
       source: 'brreg',
       verifiedAt: new Date('2026-11-03T00:00:00Z'),
-      publishedAt: new Date('2026-11-03T01:00:00Z')
+      publishedAt: new Date('2026-11-03T01:00:00Z'),
+      tags: ['nordic']
     },
     {
       id: 'r3',
       source: 'brreg',
       verifiedAt: new Date('2026-11-05T00:00:00Z'),
-      publishedAt: null
+      publishedAt: null,
+      tags: null
     },
     {
       id: 'r4',
       source: 'prh',
       verifiedAt: new Date('2026-11-02T00:00:00Z'),
-      publishedAt: new Date('2026-11-02T01:00:00Z')
+      publishedAt: new Date('2026-11-02T01:00:00Z'),
+      tags: ['finland', 'primary']
     }
   ])
 }, 180_000)
@@ -127,6 +142,37 @@ describe('select composition on Spanner', () => {
 
   it('reads nothing for an empty inUnnest list', async () => {
     expect(await copies(current, 0, [])).toEqual([])
+  })
+
+  it('filters ARRAY columns with inUnnest(value, arrayColumn)', async () => {
+    const primaryRuns = await harness.db
+      .select({ id: runs.id })
+      .from(runs)
+      .where(inUnnest('primary', runs.tags))
+      .orderBy(runs.id)
+    expect(primaryRuns).toEqual([{ id: 'r1' }, { id: 'r4' }])
+  })
+
+  it('executes forceIndex and aliasedTable self-joins on Spanner', async () => {
+    const indexed = await harness.db
+      .select({ id: runs.id })
+      .from(forceIndex(runs, 'idx_runs_source'))
+      .where(eq(runs.source, 'prh'))
+    expect(indexed).toEqual([{ id: 'r4' }])
+
+    const baseScan = await harness.db
+      .select({ id: runs.id })
+      .from(forceIndex(runs, '_BASE_TABLE'))
+      .where(eq(runs.source, 'prh'))
+    expect(baseScan).toEqual([{ id: 'r4' }])
+
+    const sibling = forceIndex(aliasedTable(runs, 'sibling'), 'idx_runs_source')
+    const paired = await harness.db
+      .select({ left: runs.id, right: sibling.id })
+      .from(runs)
+      .innerJoin(sibling, and(eq(sibling.source, runs.source), eq(sibling.id, 'r2')))
+      .where(eq(runs.id, 'r1'))
+    expect(paired).toEqual([{ left: 'r1', right: 'r2' }])
   })
 
   it('groups with an aggregate and reads it through a subquery', async () => {

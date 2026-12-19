@@ -26,11 +26,19 @@ import {
   sql
 } from 'drizzle-orm/sql'
 import { type Subquery } from 'drizzle-orm/subquery'
+import { Table } from 'drizzle-orm/table'
 import { type SelectedFieldsOrdered } from './orm-internal.js'
 import { orderSelectedFields } from './orm-internal.js'
 import { SpannerColumn } from './columns/common.js'
 import { type SpannerTable } from './table.js'
-import { TableColumns } from './symbols.js'
+import {
+  ForceIndex,
+  TableBaseName,
+  TableColumns,
+  TableIsAlias,
+  TableName,
+  TableSchema
+} from './symbols.js'
 import { compileWithParamMetadata } from './sql-compiler.js'
 import { SpannerArrayParamEncoder } from './expressions.js'
 
@@ -199,14 +207,34 @@ export class SpannerDialect {
     return sql`${orderBySql}${limitSql}${offsetSql}`
   }
 
+  private renderFromItem(item: SpannerTable | Subquery | SQL): SQL {
+    if (!is(item, Table)) {
+      return sql`${item}`
+    }
+    const tableRecord = item as unknown as Record<symbol, unknown>
+    const schema = tableRecord[TableSchema] as string | undefined
+    const baseName = (tableRecord[TableBaseName] ?? tableRecord[TableName]) as string
+    const aliasName = tableRecord[TableName] as string
+    const isAlias = Boolean(tableRecord[TableIsAlias])
+    const forcedIndex = tableRecord[ForceIndex] as string | undefined
+
+    const qualifiedTable = schema
+      ? sql`${sql.identifier(schema)}.${sql.identifier(baseName)}`
+      : sql`${sql.identifier(baseName)}`
+    const hintedTable = forcedIndex
+      ? sql`${qualifiedTable}@{FORCE_INDEX=${sql.raw(forcedIndex)}}`
+      : qualifiedTable
+    return isAlias ? sql`${hintedTable} as ${sql.identifier(aliasName)}` : hintedTable
+  }
+
   buildSelectQuery(config: SpannerSelectConfig): SQL {
     const { fields, fieldsFlat, where, table, joins, groupBy, having } = config
     const fieldsList = fieldsFlat ?? orderSelectedFields(fields)
     const selection = this.buildSelection(fieldsList)
     const joinsSql = joins?.map((join) =>
       join.joinType === 'cross'
-        ? sql` cross join ${join.table}`
-        : sql` ${sql.raw(join.joinType)} join ${join.table} on ${join.on}`
+        ? sql` cross join ${this.renderFromItem(join.table)}`
+        : sql` ${sql.raw(join.joinType)} join ${this.renderFromItem(join.table)} on ${join.on}`
     )
     const whereSql = where ? sql` where ${where}` : undefined
     const groupBySql =
@@ -214,7 +242,7 @@ export class SpannerDialect {
         ? sql` group by ${sql.join(groupBy, sql`, `)}`
         : undefined
     const havingSql = having ? sql` having ${having}` : undefined
-    return sql`select ${selection} from ${table}${joinsSql && sql.join(joinsSql)}${whereSql}${groupBySql}${havingSql}${this.buildOrderLimitOffset(config)}`
+    return sql`select ${selection} from ${this.renderFromItem(table)}${joinsSql && sql.join(joinsSql)}${whereSql}${groupBySql}${havingSql}${this.buildOrderLimitOffset(config)}`
   }
 
   /**
@@ -306,7 +334,7 @@ export class SpannerDialect {
 
   buildCountQuery(table: SpannerTable | SQL, where?: SQL): SQL {
     const whereSql = where ? sql` where ${where}` : undefined
-    return sql`select count(*) as ${sql.identifier('count')} from ${table}${whereSql}`
+    return sql`select count(*) as ${sql.identifier('count')} from ${this.renderFromItem(table)}${whereSql}`
   }
 
   private buildRqbColumn(table: SpannerTable, column: unknown, key: string): SQL {

@@ -212,3 +212,52 @@ describe('bufferedMutations transactions', () => {
     expect(await db.$count(singers, eq(singers.id, 'mut-3'))).toBe(0)
   })
 })
+
+describe('caller-managed transactions and snapshots on Spanner', () => {
+  it('shares one read-write driver transaction across SQL and buffered mutations', async () => {
+    const { db, database } = harness
+
+    await database.runTransactionAsync(async (rawTx) => {
+      const tx = db.withTransaction(rawTx)
+      await tx.insert(singers).values({ id: 'ext-1', name: 'Ada', plays: 1 })
+      const [seenInside] = await tx
+        .select()
+        .from(singers)
+        .where(eq(singers.id, 'ext-1'))
+      expect(seenInside?.name).toBe('Ada')
+
+      const mutTx = db.withTransaction(rawTx, { mode: 'bufferedMutations' })
+      await mutTx.insert(singers).values({
+        id: 'ext-2',
+        name: 'Grace',
+        plays: 2,
+        updatedAt: commitTimestamp()
+      })
+      await rawTx.commit()
+    })
+
+    const committed = await db
+      .select()
+      .from(singers)
+      .where(inArray(singers.id, ['ext-1', 'ext-2']))
+    expect(committed.map((row) => row.id).toSorted()).toEqual(['ext-1', 'ext-2'])
+    await db.delete(singers).where(inArray(singers.id, ['ext-1', 'ext-2']))
+  })
+
+  it('reads consistently on a caller-managed snapshot until the caller ends it', async () => {
+    const { db, database } = harness
+    await db.insert(singers).values({ id: 'snap-1', name: 'Ada' })
+
+    const [snapshot] = await database.getSnapshot()
+    try {
+      const ro = db.withSnapshot(snapshot)
+      const ids = inArray(singers.id, ['snap-1', 'snap-2'])
+      expect(await ro.$count(singers, ids)).toBe(1)
+      await db.insert(singers).values({ id: 'snap-2', name: 'Grace' })
+      expect(await ro.$count(singers, ids)).toBe(1)
+    } finally {
+      snapshot.end()
+    }
+    await db.delete(singers).where(inArray(singers.id, ['snap-1', 'snap-2']))
+  })
+})

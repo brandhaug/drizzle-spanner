@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'bun:test'
+import { type ServerHttp2Stream, createServer } from 'node:http2'
+import { once } from 'node:events'
 import { PassThrough } from 'node:stream'
+import { Spanner } from '@google-cloud/spanner'
+import { aliasedTable } from 'drizzle-orm/alias'
 import { desc, eq, isNotNull } from 'drizzle-orm/sql/expressions'
 import { sql } from 'drizzle-orm/sql'
 import {
   bool,
   drizzle,
+  forceIndex,
   inUnnest,
+  int64,
   search,
+  SpannerInvalidArgumentError,
   spannerTable,
   string,
   timestamp,
@@ -163,6 +170,106 @@ describe('Spanner expressions', () => {
       'select `current_entities`.`id` from `current_entities` where search(`current_entities`.`tokens`, @p0)'
     )
     expect(query.params).toEqual(['a OR b'])
+  })
+
+  it('binds a scalar value against an ARRAY column in inUnnest(value, arrayColumn)', () => {
+    type TeamId = string & { readonly __brand: 'TeamId' }
+    const messages = spannerTable('in_app_messages', {
+      id: string('id', { length: 36 }).primaryKey(),
+      targetTeams: string('target_team_ids', { length: 'max' }).$type<TeamId>().array(),
+      milestones: int64('milestones', { mode: 'bigint' }).array()
+    })
+    const teamId = 'team-1' as TeamId
+    const teamQuery = db.dialect.sqlToQuery(
+      db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(inUnnest(teamId, messages.targetTeams))
+        .getSQL()
+    )
+    expect(teamQuery.sql).toBe(
+      'select `in_app_messages`.`id` from `in_app_messages` where @p0 in unnest(`in_app_messages`.`target_team_ids`)'
+    )
+    expect(teamQuery.params).toEqual(['team-1'])
+    expect(teamQuery.typings).toEqual(['string'])
+    expect(teamQuery.paramColumns).toEqual(['target_team_ids'])
+
+    const bigintQuery = db.dialect.sqlToQuery(
+      db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(inUnnest(9_007_199_254_740_993n, messages.milestones))
+        .getSQL()
+    )
+    expect(bigintQuery.params).toEqual(['9007199254740993'])
+    expect(bigintQuery.typings).toEqual(['int64'])
+  })
+})
+
+describe('table aliases and forceIndex hints', () => {
+  const authUsers = spannerTable('auth.users', {
+    id: string('id', { length: 36 }).primaryKey(),
+    managerId: string('manager_id', { length: 36 })
+  })
+
+  it('renders aliasedTable in from, self-joins and $count, including named schemas', () => {
+    const u = aliasedTable(authUsers, 'u')
+    expect(db.select().from(u).toSQL().sql).toBe(
+      'select `u`.`id`, `u`.`manager_id` from `auth`.`users` as `u`'
+    )
+
+    const manager = aliasedTable(authUsers, 'manager')
+    expect(
+      db
+        .select({ userId: authUsers.id, managerId: manager.id })
+        .from(authUsers)
+        .leftJoin(manager, eq(manager.id, authUsers.managerId))
+        .toSQL().sql
+    ).toBe(
+      'select `users`.`id`, `manager`.`id` from `auth`.`users` left join `auth`.`users` as `manager` on `manager`.`id` = `users`.`manager_id`'
+    )
+
+    expect(db.dialect.buildCountQuery(u, eq(u.id, 'u1'))).toBeDefined()
+    expect(
+      db.dialect.sqlToQuery(db.dialect.buildCountQuery(u, eq(u.id, 'u1'))).sql
+    ).toBe('select count(*) as `count` from `auth`.`users` as `u` where `u`.`id` = @p0')
+  })
+
+  it('renders @{FORCE_INDEX=...} and _BASE_TABLE, composing in either order with aliasedTable', () => {
+    expect(
+      db
+        .select({ id: current.id })
+        .from(forceIndex(current, 'idx_current_synced'))
+        .toSQL().sql
+    ).toBe(
+      'select `current_entities`.`id` from `current_entities`@{FORCE_INDEX=idx_current_synced}'
+    )
+
+    expect(
+      db.select({ id: authUsers.id }).from(forceIndex(authUsers, '_BASE_TABLE')).toSQL()
+        .sql
+    ).toBe('select `users`.`id` from `auth`.`users`@{FORCE_INDEX=_BASE_TABLE}')
+
+    const hintThenAlias = aliasedTable(forceIndex(authUsers, 'idx_users_mgr'), 'm1')
+    const aliasThenHint = forceIndex(aliasedTable(authUsers, 'm2'), 'idx_users_mgr')
+    expect(db.select({ id: hintThenAlias.id }).from(hintThenAlias).toSQL().sql).toBe(
+      'select `m1`.`id` from `auth`.`users`@{FORCE_INDEX=idx_users_mgr} as `m1`'
+    )
+    expect(
+      db
+        .select({ id: authUsers.id, m2Id: aliasThenHint.id })
+        .from(authUsers)
+        .innerJoin(aliasThenHint, eq(aliasThenHint.id, authUsers.managerId))
+        .toSQL().sql
+    ).toBe(
+      'select `users`.`id`, `m2`.`id` from `auth`.`users` inner join `auth`.`users`@{FORCE_INDEX=idx_users_mgr} as `m2` on `m2`.`id` = `users`.`manager_id`'
+    )
+  })
+
+  it('rejects malformed forceIndex names', () => {
+    for (const bad of ['', ' ', '1idx', 'idx-name', 'idx`drop', 'idx;drop']) {
+      expect(() => forceIndex(current, bad)).toThrow(SpannerInvalidArgumentError)
+    }
   })
 })
 
@@ -464,5 +571,97 @@ describe('DML', () => {
       .where(eq(current.id, 'E1'))
       .withRequestOptions({ requestTag: 'cleanup' })
     expect('withSignal' in write).toBe(false)
+  })
+})
+
+describe('cancellable stream retry cap', () => {
+  it('bounds retries without progress to 10 resumes (11 RPCs) on trailers-only errors', async () => {
+    let executeStreamingCalls = 0
+    const server = createServer()
+    server.on('stream', (rawStream, headers) => {
+      const stream = rawStream as ServerHttp2Stream
+      const path = String(headers[':path'])
+      stream.on('error', () => undefined)
+      stream.resume()
+      stream.on('end', () => {
+        if (path.endsWith('/CreateSession')) {
+          // Minimal protobuf string field 1 ("name"): tag 0x0a + len + ascii bytes.
+          const sessionName = Buffer.from(
+            'projects/p/instances/i/databases/d/sessions/s1',
+            'utf8'
+          )
+          const body = Buffer.concat([
+            Buffer.from([0x0a, sessionName.length]),
+            sessionName
+          ])
+          const frame = Buffer.alloc(5 + body.length)
+          frame.writeUInt8(0, 0)
+          frame.writeUInt32BE(body.length, 1)
+          body.copy(frame, 5)
+          stream.respond(
+            { ':status': 200, 'content-type': 'application/grpc' },
+            { waitForTrailers: true }
+          )
+          stream.on('wantTrailers', () => {
+            stream.sendTrailers({ 'grpc-status': '0' })
+          })
+          stream.end(frame)
+          return
+        }
+        if (path.endsWith('/ExecuteStreamingSql')) {
+          executeStreamingCalls += 1
+          // Trailers-only HTTP/2 response (triggers RST_STREAM retry loop in partialResultStream).
+          stream.respond({
+            ':status': 200,
+            'content-type': 'application/grpc',
+            'grpc-status': '14',
+            'grpc-message': 'unavailable'
+          })
+          stream.end()
+          return
+        }
+        stream.respond({
+          ':status': 200,
+          'content-type': 'application/grpc',
+          'grpc-status': '0'
+        })
+        stream.end()
+      })
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const address = server.address()
+    if (!address || typeof address === 'string') {
+      throw new Error('expected tcp address')
+    }
+    const previousHost = process.env.SPANNER_EMULATOR_HOST
+    process.env.SPANNER_EMULATOR_HOST = `127.0.0.1:${address.port}`
+    const spanner = new Spanner({
+      projectId: 'p',
+      universeDomain: 'googleapis.com'
+    })
+    const database = spanner.instance('i').database('d')
+    try {
+      const clientDb = drizzle(database)
+      const controller = new AbortController()
+      const error = await rejectionOf(
+        clientDb
+          .select({ id: current.id })
+          .from(current)
+          .withSignal(controller.signal)
+          .execute()
+      )
+      expect(error).toBeInstanceOf(Error)
+      expect(executeStreamingCalls).toBe(11)
+    } finally {
+      if (previousHost === undefined) {
+        delete process.env.SPANNER_EMULATOR_HOST
+      } else {
+        process.env.SPANNER_EMULATOR_HOST = previousHost
+      }
+      await database.close()
+      await spanner.close()
+      server.close()
+    }
   })
 })

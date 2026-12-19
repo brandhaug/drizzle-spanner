@@ -779,3 +779,113 @@ describe('bufferedMutations transactions', () => {
     expect(fake.rollbackCount()).toBe(1)
   })
 })
+
+describe('caller-managed transactions and snapshots (withTransaction / withSnapshot)', () => {
+  it('runs queries and DML on a caller-supplied transaction without committing or rolling back', async () => {
+    const logged: Array<string> = []
+    const requests: Array<SpannerSqlRequest> = []
+    let commits = 0
+    let rollbacks = 0
+    const rawTx: SpannerDriverTransaction = {
+      async run(request) {
+        requests.push(request)
+        return [
+          [
+            [
+              { name: 'id', value: 's1' },
+              { name: 'name', value: 'Ada' }
+            ]
+          ]
+        ]
+      },
+      async commit() {
+        commits += 1
+      },
+      async rollback() {
+        rollbacks += 1
+      },
+      insert() {},
+      update() {},
+      upsert() {},
+      deleteRows() {}
+    }
+    const fake = fakeRetryingDatabase()
+    const db = drizzle(fake.database, {
+      logger: {
+        logQuery(query) {
+          logged.push(query)
+        }
+      }
+    })
+    const tx = db.withTransaction(rawTx)
+    const rows = await tx.select().from(singers).where(eq(singers.id, 's1'))
+    await tx.update(singers).set({ name: 'Grace' }).where(eq(singers.id, 's1'))
+
+    expect(rows).toEqual([{ id: 's1', name: 'Ada' }])
+    expect(requests).toHaveLength(2)
+    expect(logged).toHaveLength(2)
+    expect(commits).toBe(0)
+    expect(rollbacks).toBe(0)
+    expect(fake.attemptCount()).toBe(0)
+  })
+
+  it('buffers mutations on a caller-supplied transaction without committing', async () => {
+    const inserted: Array<{ table: string; rows: unknown }> = []
+    let commits = 0
+    const rawTx: SpannerDriverTransaction = {
+      async run() {
+        throw new Error('mutations must not run SQL')
+      },
+      async commit() {
+        commits += 1
+      },
+      async rollback() {},
+      insert(table, rows) {
+        inserted.push({ table, rows })
+      },
+      update() {},
+      upsert() {},
+      deleteRows() {}
+    }
+    const db = drizzle(fakeRetryingDatabase().database)
+    const tx = db.withTransaction(rawTx, { mode: 'bufferedMutations' })
+    await tx.insert(singers).values({ id: 's1', name: 'Ada' })
+
+    expect(inserted).toEqual([{ table: 'singers', rows: [{ id: 's1', name: 'Ada' }] }])
+    expect(commits).toBe(0)
+  })
+
+  it('runs consistent reads on a caller-supplied snapshot without ending it', async () => {
+    const requests: Array<SpannerSqlRequest> = []
+    let ended = 0
+    const snapshot = {
+      async run(request: SpannerSqlRequest) {
+        requests.push(request)
+        return [
+          [
+            [
+              { name: 'id', value: 's1' },
+              { name: 'name', value: 'Ada' }
+            ]
+          ]
+        ] as [Array<SpannerDriverRow>]
+      },
+      runStream() {
+        throw new Error('not used')
+      },
+      end() {
+        ended += 1
+      }
+    }
+    const db = drizzle(fakeSnapshotDatabase().database)
+    const ro = db.withSnapshot(snapshot)
+    const rows = await ro.select().from(singers)
+    expect(rows).toEqual([{ id: 's1', name: 'Ada' }])
+    expect(requests).toHaveLength(1)
+    expect(ended).toBe(0)
+    await expect(
+      ro.execute(sql`delete from singers where true`).execute()
+    ).rejects.toBeInstanceOf(SpannerInvalidArgumentError)
+    expect(ended).toBe(0)
+  })
+})

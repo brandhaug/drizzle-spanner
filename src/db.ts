@@ -1,3 +1,5 @@
+import { PassThrough } from 'node:stream'
+import { type Snapshot, type Transaction } from '@google-cloud/spanner'
 import { entityKind } from 'drizzle-orm/entity'
 import { TransactionRollbackError } from 'drizzle-orm/errors'
 import { type AnyRelations, type EmptyRelations } from 'drizzle-orm/relations'
@@ -137,6 +139,77 @@ class DatabaseRunner {
   }
 }
 
+/** Matches `@google-cloud/spanner`'s `Snapshot._run` default retry cap when no timeout is set. */
+const MAX_STREAM_RESUMES = 10
+
+interface DriverRequestStreamConfig {
+  reqOpts?: { resumeToken?: Uint8Array | string }
+}
+
+interface DriverGrpcStream {
+  on(event: 'error', listener: (error: Error) => void): unknown
+}
+
+function resumeTokenKey(rawToken: Uint8Array | string | undefined): string {
+  if (typeof rawToken === 'string') {
+    return rawToken
+  }
+  if (rawToken && rawToken.length > 0) {
+    return Buffer.from(rawToken).toString('base64')
+  }
+  return ''
+}
+
+/**
+ * `@google-cloud/spanner` 9.x bounds `Snapshot._run` (`database.run`) to 10
+ * stream resumes without progress, whereas `partialResultStream` ignores
+ * `maxResumeRetries` and retries transient or trailers-only stream errors
+ * indefinitely. Cap consecutive attempts at the same resume token to match
+ * `database.run`.
+ */
+function boundedRunStream(
+  snapshot: SpannerDriverSnapshot,
+  request: SpannerSqlRequest
+): SpannerDriverRowStream {
+  const internalSnapshot = snapshot as SpannerDriverSnapshot & {
+    requestStream?: (config: DriverRequestStreamConfig) => DriverGrpcStream
+  }
+  const rawRequestStream = internalSnapshot.requestStream
+  if (typeof rawRequestStream !== 'function') {
+    return snapshot.runStream(request)
+  }
+
+  let attemptsAtToken = 0
+  let lastToken = ''
+  let lastError: Error | undefined
+
+  internalSnapshot.requestStream = function wrappedRequestStream(
+    config: DriverRequestStreamConfig
+  ): DriverGrpcStream {
+    const tokenKey = resumeTokenKey(config.reqOpts?.resumeToken)
+    if (tokenKey !== '' && tokenKey !== lastToken) {
+      lastToken = tokenKey
+      attemptsAtToken = 0
+    }
+    attemptsAtToken += 1
+    if (attemptsAtToken > MAX_STREAM_RESUMES + 1) {
+      const terminal = lastError ?? new Error('Spanner stream retries exhausted')
+      setImmediate(() => {
+        resultStream.destroy(terminal)
+      })
+      return new PassThrough()
+    }
+    const stream = rawRequestStream.call(this, config)
+    stream.on('error', (error: Error) => {
+      lastError = error
+    })
+    return stream
+  }
+
+  const resultStream = snapshot.runStream(request)
+  return resultStream
+}
+
 /**
  * A cancellable read. It streams from a driver snapshot because destroying a
  * snapshot's row stream cancels its gRPC call; the stream `database.runStream`
@@ -150,7 +223,7 @@ async function readCancellable(
 ): Promise<Array<SpannerDriverRow>> {
   const snapshot = await openCancellableSnapshot(database, staleness, signal)
   try {
-    return await readStream(snapshot.runStream(request), signal)
+    return await readStream(boundedRunStream(snapshot, request), signal)
   } finally {
     snapshot.end()
   }
@@ -504,6 +577,42 @@ export class SpannerDatabase<
       session,
       this.$client,
       this.options
+    )
+  }
+
+  /**
+   * Binds a query scope to a caller-managed read-write `Transaction` (for
+   * example from `database.runTransactionAsync`). Lifecycle stays with the
+   * caller: this neither commits nor rolls back `transaction`.
+   */
+  withTransaction(
+    transaction: Transaction | SpannerDriverTransaction
+  ): SpannerReadWriteTransaction<TRelations>
+  withTransaction(
+    transaction: Transaction | SpannerDriverTransaction,
+    options: SpannerMutationTransactionOptions
+  ): SpannerMutationTransaction
+  withTransaction(
+    transaction: Transaction | SpannerDriverTransaction,
+    options?: SpannerMutationTransactionOptions
+  ): SpannerReadWriteTransaction<TRelations> | SpannerMutationTransaction {
+    const driverTx = transaction as SpannerDriverTransaction
+    if (options?.mode === 'bufferedMutations') {
+      return this.createTransactionScope(new MutationModeRunner(), driverTx)
+    }
+    return this.createTransactionScope(new TransactionRunner(driverTx))
+  }
+
+  /**
+   * Binds a read-only query scope to a caller-managed `Snapshot` (for example
+   * from `database.getSnapshot`). Lifecycle stays with the caller: this does
+   * not call `snapshot.end()`.
+   */
+  withSnapshot(
+    snapshot: Snapshot | SpannerDriverSnapshot
+  ): SpannerReadOnlyTransaction<TRelations> {
+    return this.createTransactionScope(
+      new SnapshotRunner(snapshot as SpannerDriverSnapshot)
     )
   }
 

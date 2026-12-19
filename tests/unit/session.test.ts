@@ -349,4 +349,24 @@ describe('error taxonomy', () => {
     )
     expect(JSON.stringify(sanitized)).not.toContain(secret)
   })
+
+  it('preserves gRPC trailing metadata (RetryInfo) on wrapped ABORTED errors', async () => {
+    const metadata = {
+      get: (key: string) =>
+        key === 'google.rpc.retryinfo-bin' ? [Buffer.from([1])] : []
+    }
+    const db = drizzle(
+      failingDatabase(
+        Object.assign(new Error('Transaction was aborted'), {
+          code: GrpcStatus.ABORTED,
+          metadata
+        })
+      )
+    )
+    const failure = await rejectionOf(db.select().from(singers).execute())
+    expect(failure).toBeInstanceOf(SpannerAbortedError)
+    expect((failure as SpannerAbortedError & { metadata?: unknown }).metadata).toBe(
+      metadata
+    )
+  })
 })
