@@ -120,6 +120,37 @@ describe('remaining column types', () => {
     expect(t.x.mapFromDriverValue({ value: '3.5' })).toBe(3.5)
   })
 
+  it('json returns the value the driver already decoded, bare strings included', async () => {
+    const { json } = await import('../../src/index.js')
+    const t = spannerTable('t', { doc: json('doc'), docs: json('docs').array() })
+    // The driver parses JSON cells, so a stored JSON string arrives as a JS string.
+    expect(t.doc.mapFromDriverValue('42')).toBe('42')
+    expect(t.doc.mapFromDriverValue('true')).toBe('true')
+    expect(t.doc.mapFromDriverValue('abc')).toBe('abc')
+    expect(t.doc.mapFromDriverValue(42)).toBe(42)
+    expect(t.doc.mapFromDriverValue({ a: [1, 'x'] })).toEqual({ a: [1, 'x'] })
+    expect(t.docs.mapFromDriverValue(['abc', { a: 1 }, null])).toEqual([
+      'abc',
+      { a: 1 },
+      null
+    ])
+  })
+
+  it('json encodes every JSON value, bare strings included, as JSON text', async () => {
+    const { json } = await import('../../src/index.js')
+    const t = spannerTable('t', { doc: json('doc'), docs: json('docs').array() })
+    expect(t.doc.mapToDriverValue('abc')).toBe('"abc"')
+    expect(t.doc.mapToDriverValue('42')).toBe('"42"')
+    expect(t.doc.mapToDriverValue(42)).toBe('42')
+    expect(t.doc.mapToDriverValue(true)).toBe('true')
+    expect(t.doc.mapToDriverValue({ a: [1, 'x'] })).toBe('{"a":[1,"x"]}')
+    expect(t.docs.mapToDriverValue(['abc', { a: 1 }, null])).toEqual([
+      '"abc"',
+      '{"a":1}',
+      null
+    ])
+  })
+
   it('date decodes to a YYYY-MM-DD string by default and Date in date mode', async () => {
     const { date } = await import('../../src/index.js')
     const t = spannerTable('t', {

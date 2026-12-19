@@ -213,6 +213,68 @@ describe('column type round-trips', () => {
   })
 })
 
+describe('JSON values', () => {
+  // Bare strings that read back as another JSON value, or fail to parse, if decoded twice.
+  const values: Array<unknown> = [
+    '42',
+    'true',
+    'abc',
+    '{"a":1}',
+    42,
+    true,
+    [1, 'x'],
+    { quoted: '"q"' }
+  ]
+
+  it('round-trips every JSON value through DML insert, update and select', async () => {
+    const { db } = harness
+    for (const [i, value] of values.entries()) {
+      const id = `json-dml-${i}`
+      await db.insert(everyType).values({ id, doc: value })
+      const [inserted] = await db
+        .select({ doc: everyType.doc })
+        .from(everyType)
+        .where(eq(everyType.id, id))
+      expect(inserted!.doc).toEqual(value)
+      await db.update(everyType).set({ doc: value }).where(eq(everyType.id, id))
+      const [updated] = await db
+        .select({ doc: everyType.doc })
+        .from(everyType)
+        .where(eq(everyType.id, id))
+      expect(updated!.doc).toEqual(value)
+    }
+  })
+
+  it('round-trips every JSON value through buffered mutations', async () => {
+    const { db } = harness
+    await db.transaction(
+      async (tx) => {
+        for (const [i, value] of values.entries()) {
+          await tx.insert(everyType).values({ id: `json-mut-${i}`, doc: value })
+        }
+      },
+      { mode: 'bufferedMutations' }
+    )
+    for (const [i, value] of values.entries()) {
+      const [selected] = await db
+        .select({ doc: everyType.doc })
+        .from(everyType)
+        .where(eq(everyType.id, `json-mut-${i}`))
+      expect(selected!.doc).toEqual(value)
+    }
+  })
+
+  it('stores a bare string as a JSON string, not as JSON text', async () => {
+    const { db, database } = harness
+    await db.insert(everyType).values({ id: 'json-kind', doc: '42' })
+    const [rows] = await database.run({
+      sql: "SELECT JSON_TYPE(doc) AS kind FROM every_type WHERE id = 'json-kind'",
+      json: true
+    })
+    expect(rows).toEqual([{ kind: 'string' }])
+  })
+})
+
 describe('NOT NULL array columns', () => {
   it('requires the array on insert and reads it back as an array', async () => {
     const { db } = harness
