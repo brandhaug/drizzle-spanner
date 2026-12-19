@@ -112,12 +112,19 @@ Selects join tables and subqueries, take `groupBy` and `having`, combine with
 set operators, and nest as subqueries:
 
 ```ts
-import { max } from 'drizzle-orm'
-import { inUnnest, search } from 'drizzle-spanner'
+import { aliasedTable, max } from 'drizzle-orm'
+import { forceIndex, inUnnest, search } from 'drizzle-spanner'
 
 // One ARRAY parameter instead of one parameter per id: the SQL text is the
 // same for any list length, so Spanner reuses one cached plan.
 const byId = db.select().from(singers).where(inUnnest(singers.id, ids))
+
+// Reverse direction: test whether an ARRAY<T> column contains a scalar value.
+const tagged = db.select().from(singers).where(inUnnest('rock', singers.tags))
+
+// Force a secondary index (or pass '_BASE_TABLE'); composes with aliasedTable.
+const hinted = aliasedTable(forceIndex(singers, 'idx_singers_name'), 's')
+const byName = db.select().from(hinted).where(eq(hinted.name, 'Ada'))
 
 // GoogleSQL has no bare UNION: union() is UNION DISTINCT, unionAll() is
 // UNION ALL. orderBy/limit after a set operator apply to the combined rows.
@@ -169,9 +176,9 @@ trip and takes an exact staleness or a read timestamp, not `maxStaleness` or
 is not offered there.
 
 Give cancellable reads a deadline, for example with
-`AbortSignal.any([request.signal, AbortSignal.timeout(5_000)])`. The 9.1.1
-driver's snapshot stream can retry a transient failure until the signal
-aborts, even when the caller has stopped waiting.
+`AbortSignal.any([request.signal, AbortSignal.timeout(5_000)])`. Cancellable
+streams cap consecutive retries without a new resume token at 10 (matching
+`database.run`), and a deadline bounds total wall-clock wait as well.
 
 ```ts
 const rows = await db
@@ -307,6 +314,33 @@ await db.transaction(
   },
   { mode: 'bufferedMutations' }
 )
+```
+
+### Caller-managed transactions and snapshots
+
+When another layer already owns `database.runTransactionAsync` or
+`database.getSnapshot`, bind a Drizzle scope to the open driver handle with
+`db.withTransaction` or `db.withSnapshot`. Commit, rollback, and `snapshot.end()`
+stay with the caller:
+
+```ts
+await database.runTransactionAsync(async (rawTx) => {
+  const tx = db.withTransaction(rawTx)
+  await tx.update(singers).set({ name: 'Ada' }).where(eq(singers.id, id))
+
+  const mutations = db.withTransaction(rawTx, { mode: 'bufferedMutations' })
+  await mutations.insert(events).values(batch)
+
+  await rawTx.commit()
+})
+
+const [snapshot] = await database.getSnapshot({ exactStaleness: 15 })
+try {
+  const ro = db.withSnapshot(snapshot)
+  await ro.select().from(singers)
+} finally {
+  snapshot.end()
+}
 ```
 
 ### Counting, raw SQL, and a client-less database

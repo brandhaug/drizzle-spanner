@@ -246,10 +246,14 @@ type JoinedResult<
   : MultipleJoinResult<TSelection, TJoin['nullability']>
 
 /**
- * A join condition: SQL, or a callback that receives the selection after the
- * join (each joined table's columns by name, or the named fields).
+ * A join condition: SQL (including `and(...)` / `or(...)`, which type as
+ * `SQL | undefined`), or a callback that receives the selection after the join
+ * (each joined table's columns by name, or the named fields).
  */
-export type SpannerJoinCondition<TFields> = SQL | ((fields: TFields) => SQL | undefined)
+export type SpannerJoinCondition<TFields> =
+  | SQL
+  | undefined
+  | ((fields: TFields) => SQL | undefined)
 
 /** The join a select or transaction select takes: what it joins, and how. */
 type JoinedSelect<
@@ -490,15 +494,15 @@ export class SpannerSelect<
   }
 
   private joinCondition(on: SpannerJoinCondition<never>): SQL {
-    if (typeof on !== 'function') {
-      return on
-    }
     // The fields as selected: a subquery's fields already read through its alias.
-    const condition = (on as (fields: unknown) => SQL | undefined)(this.config.fields)
+    const condition =
+      typeof on === 'function'
+        ? (on as (fields: unknown) => SQL | undefined)(this.config.fields)
+        : on
     if (!condition) {
       throw new SpannerInvalidArgumentError({
         message:
-          'The join condition callback returned no condition; use crossJoin to pair every row'
+          'The join condition resolved to undefined; pass a condition or use crossJoin to pair every row'
       })
     }
     return condition

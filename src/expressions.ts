@@ -1,7 +1,10 @@
-import { entityKind } from 'drizzle-orm/entity'
+import { type ColumnBaseConfig } from 'drizzle-orm/column'
+import { type ColumnType } from 'drizzle-orm/column-builder'
+import { entityKind, is } from 'drizzle-orm/entity'
 import { type DriverValueEncoder, Param, type SQL, sql } from 'drizzle-orm/sql'
-import { type SpannerColumn } from './columns/common.js'
+import { SpannerArray, SpannerColumn } from './columns/common.js'
 import { type SpannerTokenlist } from './columns/tokenlist.js'
+import { SpannerInvalidArgumentError } from './errors.js'
 import { type SpannerTypeHint, arrayTypeHint } from './type-hints.js'
 
 /**
@@ -25,17 +28,44 @@ export class SpannerArrayParamEncoder implements DriverValueEncoder<
     values.map((value) => (value === null ? null : this.column.mapToDriverValue(value)))
 }
 
+type SpannerArrayElement<TColumn extends SpannerColumn<ColumnBaseConfig<'array'>>> =
+  TColumn['_']['data'] extends ReadonlyArray<infer TElement>
+    ? NonNullable<TElement>
+    : never
+
 /**
- * `column IN UNNEST(@p)`: the values bind as one ARRAY parameter. Unlike
- * `inArray`, which binds a parameter per value, the SQL text is the same for
- * any number of values, so Spanner reuses one cached plan, and the 950
- * parameter limit does not apply.
+ * `left IN UNNEST(right)` in GoogleSQL:
+ *
+ * - `inUnnest(column, values)` compiles to `column IN UNNEST(@p)` with `values`
+ *   bound as one `ARRAY` parameter, so the SQL text stays fixed for any list
+ *   length and Spanner's 950-parameter cap does not apply.
+ * - `inUnnest(value, arrayColumn)` compiles to `@p IN UNNEST(arrayColumn)` with
+ *   `value` bound and type-hinted through the array column's element definition.
  */
-export function inUnnest<TColumn extends SpannerColumn<any>>(
-  column: TColumn,
-  values: ReadonlyArray<TColumn['_']['data']>
-): SQL<boolean> {
-  return sql<boolean>`${column} in unnest(${new Param([...values], new SpannerArrayParamEncoder(column))})`
+export function inUnnest<
+  TColumn extends SpannerColumn<ColumnBaseConfig<Exclude<ColumnType, 'array'>>>
+>(column: TColumn, values: ReadonlyArray<TColumn['_']['data']>): SQL<boolean>
+export function inUnnest<TColumn extends SpannerColumn<ColumnBaseConfig<'array'>>>(
+  value: SpannerArrayElement<TColumn>,
+  column: TColumn
+): SQL<boolean>
+export function inUnnest(first: unknown, second: unknown): SQL<boolean> {
+  if (is(first, SpannerColumn)) {
+    if (is(first, SpannerArray)) {
+      throw new SpannerInvalidArgumentError({
+        message:
+          'inUnnest(column, values) takes a scalar column; to test whether an ARRAY column contains a value, pass inUnnest(value, arrayColumn)'
+      })
+    }
+    const values = second as ReadonlyArray<unknown>
+    return sql<boolean>`${first} in unnest(${new Param([...values], new SpannerArrayParamEncoder(first))})`
+  }
+  if (is(second, SpannerArray)) {
+    return sql<boolean>`${new Param(first, second.baseColumn)} in unnest(${second})`
+  }
+  throw new SpannerInvalidArgumentError({
+    message: 'inUnnest expects (scalarColumn, values) or (value, arrayColumn)'
+  })
 }
 
 /** Spanner full-text search: `SEARCH(tokens, @query)` over a TOKENLIST column. */

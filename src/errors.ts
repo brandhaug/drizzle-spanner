@@ -16,6 +16,8 @@ export interface SpannerErrorOptions {
   message: string
   /** gRPC status code, when the failure came from the driver. */
   code?: number
+  /** gRPC trailing metadata (such as `google.rpc.retryinfo-bin`), when present on the driver error. */
+  metadata?: unknown
   cause?: unknown
   query?: SpannerErrorQueryContext
 }
@@ -33,11 +35,15 @@ export abstract class SpannerError extends DrizzleError {
     | 'unavailable'
 
   readonly code: number | undefined
+  readonly metadata: unknown
   readonly query: SpannerErrorQueryContext | undefined
 
   constructor(options: SpannerErrorOptions) {
     super({ message: options.message, cause: options.cause })
     this.code = options.code
+    if (options.metadata !== undefined) {
+      this.metadata = options.metadata
+    }
     this.query = options.query
   }
 }
@@ -133,7 +139,10 @@ export function wrapSpannerError(
   if (error instanceof SpannerError) {
     return error
   }
-  const grpcError = error as { code?: unknown; message?: unknown } | null | undefined
+  const grpcError = error as
+    | { code?: unknown; message?: unknown; metadata?: unknown }
+    | null
+    | undefined
   if (typeof grpcError?.code !== 'number') {
     return error
   }
@@ -142,6 +151,7 @@ export function wrapSpannerError(
   const options: SpannerErrorOptions = {
     message,
     code: grpcError.code,
+    metadata: grpcError.metadata,
     cause: error,
     query
   }

@@ -1,7 +1,9 @@
 import { entityKind, is } from 'drizzle-orm/entity'
 import { SQL } from 'drizzle-orm/sql'
 import { type SpannerColumn, type SpannerExtraConfigColumn } from './columns/common.js'
-import { type SpannerTable } from './table.js'
+import { SpannerInvalidArgumentError } from './errors.js'
+import { ForceIndex } from './symbols.js'
+import { type AnySpannerTable, type SpannerTable } from './table.js'
 
 export class IndexedColumn {
   static readonly [entityKind]: string = 'SpannerIndexedColumn'
@@ -98,4 +100,31 @@ export function index(name: string): IndexBuilderOn {
 /** `CREATE UNIQUE INDEX name ON ...`. */
 export function uniqueIndex(name: string): IndexBuilderOn {
   return new IndexBuilderOn(name, true)
+}
+
+// Spanner index identifiers and the `_BASE_TABLE` directive.
+const VALID_FORCE_INDEX = /^[A-Za-z_]\w*$/
+
+/**
+ * Attaches a Spanner `@{FORCE_INDEX=...}` table hint for `from()`, joins and
+ * `$count()`. Pass `'_BASE_TABLE'` to disable secondary-index selection.
+ * Composes in either order with `aliasedTable()`.
+ */
+export function forceIndex<TTable extends AnySpannerTable>(
+  table: TTable,
+  indexName: string
+): TTable {
+  if (!VALID_FORCE_INDEX.test(indexName)) {
+    throw new SpannerInvalidArgumentError({
+      message: `Invalid FORCE_INDEX name "${indexName}": expected a Spanner index identifier or "_BASE_TABLE"`
+    })
+  }
+  return new Proxy(table, {
+    get(target, prop) {
+      if (prop === ForceIndex) {
+        return indexName
+      }
+      return (target as Record<PropertyKey, unknown>)[prop]
+    }
+  })
 }

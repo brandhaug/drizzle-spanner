@@ -112,6 +112,7 @@ const PUBLIC_EXPORTS = [
   'drizzle',
   'float32',
   'float64',
+  'forceIndex',
   'foreignKey',
   'inUnnest',
   'index',
