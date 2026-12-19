@@ -34,13 +34,12 @@ export class SpannerJson extends SpannerColumn<ColumnBaseConfig<'object json'>> 
     return 'json'
   }
 
-  override mapFromDriverValue = (value: unknown): unknown => {
-    if (value === null) {
-      return null
-    }
-    // The driver parses JSON cells already; strings can appear in raw paths.
-    return typeof value === 'string' ? JSON.parse(value) : value
-  }
+  // The driver decodes JSON cells itself, so a stored JSON string arrives as a JS string.
+  override mapFromDriverValue = (value: unknown): unknown => value
+
+  // The driver sends a JS string as JSON text, so a bare string must be encoded to stay a JSON string.
+  override mapToDriverValue = (value: unknown): unknown =>
+    value === null ? null : JSON.stringify(value)
 }
 
 /** `JSON`. Refine the value type with `.$type<T>()`. */
