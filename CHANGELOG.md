@@ -4,6 +4,22 @@ All notable changes to `drizzle-spanner` are recorded here. Both packages in
 this repository version and release in lockstep from a single `v<version>`
 tag; see [RELEASING.md](RELEASING.md).
 
+## [0.4.0](https://github.com/brandhaug/drizzle-spanner/compare/v0.3.3...v0.4.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **spanner:** Pass the value itself to a `json` column. If you currently pass `JSON.stringify(value)`, remove that call. A string is now stored as a JSON string.
+
+### Bug Fixes
+
+* **spanner:** round-trip bare JSON strings in json columns ([#154](https://github.com/brandhaug/drizzle-spanner/issues/154)) ([84be9f5](https://github.com/brandhaug/drizzle-spanner/commit/84be9f560589fb2bade2edae98fb4be6e147475b))
+
+
+### Miscellaneous
+
+* **deps:** bump testcontainers from 12.2.2 to 12.2.3 ([#149](https://github.com/brandhaug/drizzle-spanner/issues/149)) ([ed51ba5](https://github.com/brandhaug/drizzle-spanner/commit/ed51ba5d861c62359ec1c206c71d6ab9ee645c74))
+
 ## [0.3.3](https://github.com/brandhaug/drizzle-spanner/compare/v0.3.2...v0.3.3) (2026-12-19)
 
 
