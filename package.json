@@ -111,6 +111,6 @@
     "oxlint": "1.94.0",
     "oxlint-tsgolint": "7.0.2008",
     "testcontainers": "12.2.3",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }
