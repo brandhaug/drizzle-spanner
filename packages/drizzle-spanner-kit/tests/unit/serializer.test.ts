@@ -336,7 +336,41 @@ describe('createSnapshot', () => {
   })
 })
 
-it('rejects named schemas instead of managing their tables in the default schema', () => {
-  const items = spannerTable('inventory.items', { id: int64('id').primaryKey() })
-  expect(() => serializeSchema({ items })).toThrow(/named schema/i)
+describe('named schemas', () => {
+  const warehouses = spannerTable('inventory.warehouses', {
+    id: int64('id').primaryKey()
+  })
+  const items = spannerTable(
+    'inventory.items',
+    { id: int64('id').primaryKey(), warehouseId: int64('warehouse_id') },
+    (t) => [
+      index('items_by_warehouse').on(t.warehouseId),
+      foreignKey({ columns: [t.warehouseId], foreignColumns: [warehouses.id] })
+    ]
+  )
+
+  it('names tables, indexes and foreign tables by schema, and adds the schema once', () => {
+    const ddl = serializeSchema({ warehouses, items })
+    expect(ddl.filter((entity) => entity.entityType === 'schemas')).toEqual([
+      { entityType: 'schemas', name: 'inventory' }
+    ])
+    expect(ddl.find((entity) => entity.entityType === 'indexes')).toMatchObject({
+      table: 'inventory.items',
+      name: 'inventory.items_by_warehouse'
+    })
+    expect(ddl.find((entity) => entity.entityType === 'fks')).toMatchObject({
+      table: 'inventory.items',
+      name: 'fk_items_warehouse_id',
+      foreignTable: 'inventory.warehouses'
+    })
+  })
+
+  it('refuses to interleave across schemas, which Spanner cannot report back', () => {
+    const child = spannerTable(
+      'child',
+      { id: int64('id').notNull(), n: int64('n').notNull() },
+      (t) => [primaryKey({ columns: [t.id, t.n] }), interleaveInParent(warehouses)]
+    )
+    expect(() => serializeSchema({ warehouses, child })).toThrow(/another schema/)
+  })
 })

@@ -19,19 +19,20 @@ npm run build -w drizzle-spanner-kit
 
 ## Tests
 
-| Command                        | What it runs                                                        |
-| ------------------------------ | ------------------------------------------------------------------- |
-| `npm test`                     | Unit tests for both packages via `bun test` (SQL generation, no DB) |
-| `npm run test:changed`         | Unit tests affected by uncommitted edits (`bun test --changed`)     |
-| `npm run test:branch`          | Unit tests affected versus `origin/master`                          |
-| `npm run test:integration`     | Emulator integration tests (needs a running emulator; see below)    |
-| `npm run test:integration:bun` | Alias of `test:integration`                                         |
-| `npm run lint`                 | oxlint over the workspace (`npm run lint:fix` applies fixes)        |
-| `npm run format`               | oxfmt over the workspace (`npm run format:check` in CI)             |
-| `npm run check`                | typecheck + lint + format check + unit tests                        |
-| `npm run typecheck`            | `bun --check` over the whole workspace, requires Bun 1.4.4          |
-| `npm run check:types`          | `arethetypeswrong` against the packed tarballs                      |
-| `npm run check:pack`           | `npm pack` contents match the dist-only whitelist                   |
+| Command                         | What it runs                                                        |
+| ------------------------------- | ------------------------------------------------------------------- |
+| `npm test`                      | Unit tests for both packages via `bun test` (SQL generation, no DB) |
+| `npm run test:changed`          | Unit tests affected by uncommitted edits (`bun test --changed`)     |
+| `npm run test:branch`           | Unit tests affected versus `origin/master`                          |
+| `npm run test:integration`      | Emulator integration tests (needs a running emulator; see below)    |
+| `npm run test:integration:node` | The same suite on Node against `dist/`; build both packages first   |
+| `npm run test:integration:bun`  | Alias of `test:integration`                                         |
+| `npm run lint`                  | oxlint over the workspace (`npm run lint:fix` applies fixes)        |
+| `npm run format`                | oxfmt over the workspace (`npm run format:check` in CI)             |
+| `npm run check`                 | typecheck + lint + format check + unit tests                        |
+| `npm run typecheck`             | `bun --check` over the whole workspace, requires Bun 1.4.4          |
+| `npm run check:types`           | `arethetypeswrong` against the packed tarballs                      |
+| `npm run check:pack`            | `npm pack` contents match the dist-only whitelist                   |
 
 `bun --check` invokes Bun's native type checker without selecting this repo's
 `check` script. Both package builds still use `tsc` to emit JavaScript and declarations.
@@ -49,7 +50,9 @@ npm run emulator:down
 
 See
 [docs/emulator.md](docs/emulator.md) for what the emulator cannot do; those
-paths run nightly against real Spanner (`.github/workflows/nightly-spanner.yml`).
+paths run nightly against real Spanner (`.github/workflows/nightly-spanner.yml`)
+once the repository has the variables and secrets that workflow lists. Until
+then the job only prints a warning.
 
 ## The lint rule for drizzle-orm imports
 
@@ -69,16 +72,17 @@ oxlint config in the same PR.
 ## The beta-matrix policy
 
 `.github/tested-versions.json` is the single source of truth for supported
-`drizzle-orm` betas and tested runtimes. CI reads its matrices from that
-file, and the README's tested-versions table is generated from it
+`drizzle-orm` prereleases, driver versions and runtimes. CI reads its matrices
+from that file, and the README's tested-versions table and both packages' peer
+ranges are generated from it
 (`node scripts/sync-tested-versions.ts`; CI fails on drift).
 
-When drizzle releases a new beta in the supported range
-(`>=1.0.0-rc.6 <1.0.0`):
+When drizzle releases a new prerelease:
 
 1. Add the version to the `drizzle-orm` array in
    `.github/tested-versions.json`.
-2. Run `node scripts/sync-tested-versions.ts` to regenerate the README table.
+2. Run `node scripts/sync-tested-versions.ts` to regenerate the README table
+   and the peer ranges.
 3. Open a PR. If the new beta breaks the adapter, CI fails loudly — that is
    the point (spec: a breaking beta must fail in CI, not in a user
    application). Fix the adapter in the same PR or track the incompatibility

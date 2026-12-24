@@ -15,6 +15,7 @@ import {
   SpannerTable
 } from 'drizzle-spanner'
 import { getTableExtraConfig } from 'drizzle-spanner/internal'
+import { localName, qualify, schemaOf } from './names.js'
 import { type SpannerColumn, type SpannerExtraConfigColumn } from 'drizzle-spanner'
 import {
   type ColumnEntity,
@@ -126,7 +127,8 @@ function serializeIndex(tableName: string, builder: IndexBuilder): IndexEntity {
   return {
     entityType: 'indexes',
     table: tableName,
-    name,
+    // Spanner keeps an index in its table's schema.
+    name: qualify(schemaOf(tableName), name),
     columns: columns.map((column) => {
       if (!is(column, IndexedColumn)) {
         throw new Error(
@@ -150,23 +152,20 @@ function serializeForeignKey(
   return {
     entityType: 'fks',
     table: tableName,
-    name: name ?? `fk_${tableName}_${columnNames.join('_')}`,
+    name: name ?? `fk_${localName(tableName)}_${columnNames.join('_')}`,
     columns: columnNames,
-    foreignTable: defaultSchemaName(foreignTable),
+    foreignTable: qualifiedTableName(foreignTable),
     foreignColumns: foreignColumns.map((column) => column.name),
     onDelete
   }
 }
 
-function defaultSchemaName(table: SpannerTable): string {
-  if (getTableSchema(table) !== undefined) {
-    throw new Error('drizzle-spanner-kit cannot manage tables in a named schema')
-  }
-  return getTableName(table)
+function qualifiedTableName(table: SpannerTable): string {
+  return qualify(getTableSchema(table), getTableName(table))
 }
 
 function serializeTable(table: SpannerTable): Array<SpannerEntity> {
-  const tableName = defaultSchemaName(table)
+  const tableName = qualifiedTableName(table)
   const extraConfig = getTableExtraConfig(table)
 
   const entities: Array<SpannerEntity> = []
@@ -178,7 +177,7 @@ function serializeTable(table: SpannerTable): Array<SpannerEntity> {
   for (const entry of extraConfig) {
     if (is(entry, InterleaveBuilder)) {
       interleaveConfig = {
-        parent: defaultSchemaName(entry.parent),
+        parent: qualifiedTableName(entry.parent),
         onDelete: entry.config.onDelete ?? 'noAction'
       }
     } else if (is(entry, IndexBuilder)) {
@@ -237,5 +236,20 @@ export function serializeSchema(
       })
     }
   }
-  return validateSchemaEntities(entities, 'schema exports')
+  const schemas = new Set(
+    entities.flatMap((entity) => {
+      const schema =
+        entity.entityType === 'tables' || entity.entityType === 'sequences'
+          ? schemaOf(entity.name)
+          : undefined
+      return schema === undefined ? [] : [schema]
+    })
+  )
+  return validateSchemaEntities(
+    [
+      ...[...schemas].map((name): SpannerEntity => ({ entityType: 'schemas', name })),
+      ...entities
+    ],
+    'schema exports'
+  )
 }

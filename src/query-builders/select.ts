@@ -463,8 +463,16 @@ abstract class SpannerReadQuery<TResult> extends SpannerQueryBase<Array<TResult>
 
   /** Cancels the read when the signal aborts; the query rejects with the signal's reason. */
   withSignal(signal: AbortSignal): this {
-    this.requestState = { ...this.requestState, signal }
-    return this
+    return this.setRequestState({ signal })
+  }
+
+  /**
+   * Turns the query into a single-use bounded read at the given staleness.
+   * Only available on the database: inside any transaction it is omitted
+   * from the select type and the session throws a typed error as backstop.
+   */
+  withStaleness(staleness: SpannerStaleness): this {
+    return this.setRequestState({ staleness: toTimestampBounds(staleness) })
   }
 }
 
@@ -592,19 +600,6 @@ export class SpannerSelect<
 
   having(having: SQL | undefined): this {
     this.config.having = having
-    return this
-  }
-
-  /**
-   * Turns the query into a single-use bounded read at the given staleness.
-   * Only available on the database — inside any transaction it is omitted
-   * from the select type and the session throws a typed error as backstop.
-   */
-  withStaleness(staleness: SpannerStaleness): this {
-    this.requestState = {
-      ...this.requestState,
-      staleness: toTimestampBounds(staleness)
-    }
     return this
   }
 

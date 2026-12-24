@@ -3,6 +3,7 @@ import { GenericContainer, Wait } from 'testcontainers'
 import { type StartedTestContainer } from 'testcontainers'
 import { Spanner } from '@google-cloud/spanner'
 import { type Instance } from '@google-cloud/spanner'
+import { closeSpanner } from '../../packages/drizzle-spanner-kit/src/connect.js'
 
 const EMULATOR_IMAGE = 'gcr.io/cloud-spanner-emulator/emulator:latest'
 
@@ -58,7 +59,7 @@ export async function startSpannerTestTarget(
       project,
       instanceName: realInstance,
       async stop() {
-        await spanner.close()
+        await closeSpanner(spanner)
       }
     }
   }
@@ -95,7 +96,7 @@ export async function startSpannerTestTarget(
     instanceName,
     emulatorHost: host,
     async stop() {
-      await spanner.close()
+      await closeSpanner(spanner)
       await container?.stop()
     }
   }

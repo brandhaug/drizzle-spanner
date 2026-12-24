@@ -288,6 +288,19 @@ describe('raw SQL on Spanner', () => {
     expect(await harness.db.$count(current, eq(current.id, 'E9'))).toBe(0)
   })
 
+  it('reads raw SQL at a staleness bound, and refuses one on DML', async () => {
+    const rows = await harness.db
+      .execute<Array<{ id: string }>>(sql`SELECT id FROM current_entities ORDER BY id`)
+      .withStaleness({ strong: true })
+    expect(rows).toEqual([{ id: 'E1' }, { id: 'E2' }])
+    const error = await rejectionOf(
+      harness.db
+        .execute(sql`DELETE FROM current_entities WHERE true`)
+        .withStaleness({ strong: true })
+    )
+    expect(String(error)).toContain('withStaleness bounds a read')
+  })
+
   it('tags raw SQL in a transaction, where no signal is offered', async () => {
     const rows = await harness.db.transaction(
       async (tx) => {

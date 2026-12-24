@@ -4,6 +4,7 @@ import {
   type ForeignKeyEntity,
   type IndexEntity,
   type PrimaryKeyEntity,
+  type SchemaEntity,
   type SequenceEntity,
   type SpannerEntity,
   type TableEntity
@@ -11,6 +12,7 @@ import {
 
 /** A snapshot's flat entity list bucketed per entity type. */
 export interface EntityBuckets {
+  schemas: Array<SchemaEntity>
   tables: Array<TableEntity>
   columns: Array<ColumnEntity>
   pks: Array<PrimaryKeyEntity>
@@ -22,6 +24,7 @@ export interface EntityBuckets {
 
 export function bucketEntities(entities: Array<SpannerEntity>): EntityBuckets {
   const buckets: EntityBuckets = {
+    schemas: [],
     tables: [],
     columns: [],
     pks: [],
@@ -32,6 +35,10 @@ export function bucketEntities(entities: Array<SpannerEntity>): EntityBuckets {
   }
   for (const entity of entities) {
     switch (entity.entityType) {
+      case 'schemas': {
+        buckets.schemas.push(entity)
+        break
+      }
       case 'tables': {
         buckets.tables.push(entity)
         break

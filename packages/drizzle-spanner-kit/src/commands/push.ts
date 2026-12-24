@@ -38,16 +38,23 @@ async function applyDdl(
  * prompt. Inherits the differ's refuse-and-explain diagnostics.
  */
 export async function push(
-  config: Pick<ResolvedSpannerKitConfig, 'schema' | 'database'>,
+  config: Pick<ResolvedSpannerKitConfig, 'schema' | 'database' | 'schemaFilter'>,
   options: PushOptions = {}
 ): Promise<PushResult> {
   const databaseConfig = requireDatabase(config, 'push')
   const schemaExports = await loadSchemaExports(config.schema)
   const desired = serializeSchema(schemaExports)
 
+  const schemas = desired.flatMap((entity) =>
+    entity.entityType === 'schemas' ? [entity.name] : []
+  )
+
   const connection = await connectDatabase(databaseConfig)
   try {
-    const live = await introspectDatabase(connection.database)
+    const live = await introspectDatabase(connection.database, [
+      ...schemas,
+      ...(config.schemaFilter ?? [])
+    ])
     const { statements } = await diffSnapshots(live, desired, {
       resolveRename: options.resolveRename,
       acceptDrops: options.acceptDrops

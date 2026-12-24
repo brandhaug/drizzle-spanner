@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { rejectionOf } from '../rejection.js'
 import { defineRelations } from 'drizzle-orm/relations'
 import {
   drizzle,
@@ -178,10 +179,10 @@ describe('relational queries: golden SQL', () => {
 
 describe('relational queries: decoding', () => {
   function fakeRqbDatabase(rows: Array<Record<string, unknown>>) {
-    const requests: Array<unknown> = []
+    const requests: Array<{ request: unknown; bounds: unknown }> = []
     const database: SpannerDriverDatabase = {
-      async run(request: unknown) {
-        requests.push(request)
+      async run(request: unknown, bounds?: unknown) {
+        requests.push({ request, bounds })
         const driverRows = rows.map((row) => {
           const cells = Object.entries(row).map(([name, value]) => ({ name, value }))
           return Object.assign(cells, {
@@ -292,5 +293,33 @@ describe('relational queries: decoding', () => {
       }
     })
     expect(result[0]!.albumCount).toBe(3)
+  })
+
+  it('sends request options and a staleness bound like a select', async () => {
+    const fake = fakeRqbDatabase([{ id: 's1', name: 'Ada' }])
+    const dbWithClient = drizzle(fake.database, { relations })
+    await dbWithClient.query.singers
+      .findMany()
+      .withRequestOptions({ requestTag: 'singer_page', priority: 'low' })
+      .withStaleness({ maxStaleness: '10s' })
+    expect(fake.requests).toEqual([
+      {
+        request: expect.objectContaining({
+          requestOptions: { requestTag: 'singer_page', priority: 'PRIORITY_LOW' }
+        }),
+        bounds: { maxStaleness: 10_000 }
+      }
+    ])
+  })
+
+  it('rejects with the reason of a signal that already aborted, without reading', async () => {
+    const fake = fakeRqbDatabase([])
+    const dbWithClient = drizzle(fake.database, { relations })
+    const reason = new Error('client left')
+    const read = dbWithClient.query.singers
+      .findFirst()
+      .withSignal(AbortSignal.abort(reason))
+    expect(await rejectionOf(read)).toBe(reason)
+    expect(fake.requests).toEqual([])
   })
 })

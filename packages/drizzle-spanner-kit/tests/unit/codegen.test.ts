@@ -311,3 +311,37 @@ describe('renderSchemaModule column keys', () => {
     await roundtrip(entities)
   })
 })
+
+describe('renderSchemaModule: named schemas', () => {
+  const tableNamed = (name: string): Array<SpannerEntity> => [
+    { entityType: 'tables', name, interleave: null },
+    {
+      entityType: 'columns',
+      table: name,
+      name: 'id',
+      type: 'INT64',
+      notNull: true,
+      default: null,
+      generated: null,
+      generatedIdentity: false,
+      allowCommitTimestamp: false
+    },
+    { entityType: 'pks', table: name, columns: [{ name: 'id', order: 'asc' }] }
+  ]
+
+  it('gives tables whose names collapse to one identifier their own exports', async () => {
+    const entities: Array<SpannerEntity> = [
+      { entityType: 'schemas', name: 'inventory' },
+      ...tableNamed('inventory_items'),
+      ...tableNamed('inventory.items')
+    ]
+    const module = renderSchemaModule(entities)
+    expect(module).toContain(
+      'export const inventoryItems = spannerTable("inventory_items"'
+    )
+    expect(module).toContain(
+      'export const inventoryItems2 = spannerTable("inventory.items"'
+    )
+    await roundtrip(entities)
+  })
+})

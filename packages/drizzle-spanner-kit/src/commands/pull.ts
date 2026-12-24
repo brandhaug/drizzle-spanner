@@ -35,14 +35,14 @@ export interface PullResult {
  * and a baseline migration snapshot of the introspected database.
  */
 export async function pull(
-  config: Pick<ResolvedSpannerKitConfig, 'out' | 'database'>,
+  config: Pick<ResolvedSpannerKitConfig, 'out' | 'database' | 'schemaFilter'>,
   options: PullOptions = {}
 ): Promise<PullResult> {
   const databaseConfig = requireDatabase(config, 'pull')
   const connection = await connectDatabase(databaseConfig)
   let introspected
   try {
-    introspected = await introspectDatabase(connection.database)
+    introspected = await introspectDatabase(connection.database, config.schemaFilter)
   } finally {
     await connection.close()
   }

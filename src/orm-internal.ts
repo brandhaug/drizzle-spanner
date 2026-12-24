@@ -1,5 +1,6 @@
 import { type Column } from 'drizzle-orm/column'
-import { type SQL } from 'drizzle-orm/sql'
+import { type DriverValueEncoder } from 'drizzle-orm/sql'
+import { SQL } from 'drizzle-orm/sql'
 import * as utils from 'drizzle-orm/utils'
 
 /**
@@ -43,3 +44,20 @@ const internal = utils as unknown as InternalUtils
 export const orderSelectedFields = internal.orderSelectedFields
 export const makeDefaultQueryMapper = internal.makeDefaultQueryMapper
 export const resolveNullableObjectPaths = internal.resolveNullableObjectPaths
+
+type CollectBoundValue = (
+  this: SQL,
+  value: unknown,
+  encoder: DriverValueEncoder<unknown, unknown>,
+  ...rest: Array<unknown>
+) => void
+
+/**
+ * drizzle-orm's private per-value hook: `collectSQL` calls it on the root SQL
+ * with the encoder of every bound parameter right before `escapeParam`. It is
+ * not part of the published types; `tests/unit/sql-compiler.test.ts` guards it
+ * across drizzle-orm updates.
+ */
+export const collectBoundValue = (
+  SQL.prototype as unknown as { collectBoundValue?: CollectBoundValue }
+).collectBoundValue

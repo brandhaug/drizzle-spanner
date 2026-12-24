@@ -15,11 +15,15 @@ export class SpannerSequence {
 
   /** `GET_NEXT_SEQUENCE_VALUE(SEQUENCE name)`. */
   nextValue(): SQL<bigint> {
-    return sql`GET_NEXT_SEQUENCE_VALUE(SEQUENCE ${sql.identifier(this.name)})`
+    const name = sql.join(
+      this.name.split('.').map((part) => sql.identifier(part)),
+      sql.raw('.')
+    )
+    return sql`GET_NEXT_SEQUENCE_VALUE(SEQUENCE ${name})`
   }
 }
 
-/** Declares a Spanner sequence by name for use with `.default(seq.nextValue())`. */
+/** Declares a Spanner sequence by name (`schema.name` in a named schema) for use with `.default(seq.nextValue())`. */
 export function sequence(name: string): SpannerSequence {
   return new SpannerSequence(name)
 }

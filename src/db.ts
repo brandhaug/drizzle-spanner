@@ -1,4 +1,3 @@
-import { PassThrough } from 'node:stream'
 import { type Snapshot, type Transaction } from '@google-cloud/spanner'
 import { entityKind } from 'drizzle-orm/entity'
 import { TransactionRollbackError } from 'drizzle-orm/errors'
@@ -6,15 +5,18 @@ import { type AnyRelations, type EmptyRelations } from 'drizzle-orm/relations'
 import { type SQL } from 'drizzle-orm/sql'
 import { type SpannerDialect } from './dialect.js'
 import {
+  type SpannerDriverDatabase,
+  type SpannerDriverSnapshot,
+  type SpannerDriverTransaction
+} from './spanner-driver.js'
+import { readCancellable } from './spanner-driver.js'
+import {
   GrpcStatus,
   SpannerAbortedError,
   SpannerInvalidArgumentError,
   wrapSpannerError
 } from './errors.js'
-import {
-  type SpannerMultiUseStaleness,
-  type SpannerTimestampBounds
-} from './staleness.js'
+import { type SpannerMultiUseStaleness } from './staleness.js'
 import { toTimestampBounds } from './staleness.js'
 import {
   type SpannerDriverRow,
@@ -28,6 +30,7 @@ import { MUTATION_MODE_READ_MESSAGE } from './mutations.js'
 import { unwrapDriverWrapper } from './columns/common.js'
 import { SpannerDelete } from './query-builders/delete.js'
 import { SpannerInsertBuilder } from './query-builders/insert.js'
+import { type SpannerTransactionRelationalQueryBuilder } from './query-builders/query.js'
 import { SpannerRelationalQueryBuilder } from './query-builders/query.js'
 import { type SpannerTransactionRaw } from './query-builders/raw.js'
 import { SpannerRaw } from './query-builders/raw.js'
@@ -38,78 +41,6 @@ import {
 import { SpannerSelectBuilder } from './query-builders/select.js'
 import { SpannerUpdateBuilder } from './query-builders/update.js'
 import { type AnySpannerTable, type SpannerTable } from './table.js'
-
-/**
- * Structural view of the `@google-cloud/spanner` surfaces this adapter uses.
- * `drizzle()` takes the real `Database`; these types keep the runtime free of
- * a hard import so unit tests and `drizzle.mock()` need no driver install.
- */
-export interface SpannerDriverTransaction {
-  run(request: SpannerSqlRequest): Promise<[Array<SpannerDriverRow>, ...Array<unknown>]>
-  commit(): Promise<unknown>
-  rollback(): Promise<unknown>
-  /** Mutation buffer used by the bufferedMutations transaction mode. */
-  insert(table: string, rows: Array<Record<string, unknown>>): void
-  update(table: string, rows: Array<Record<string, unknown>>): void
-  upsert(table: string, rows: Array<Record<string, unknown>>): void
-  deleteRows(table: string, keys: Array<Array<unknown>>): void
-}
-
-/** Options the driver's transaction runner accepts (`RunTransactionOptions`). */
-export interface SpannerDriverRunTransactionOptions {
-  timeout?: number
-}
-
-/** A read-only snapshot from `database.getSnapshot`. */
-export interface SpannerDriverSnapshot {
-  run(request: SpannerSqlRequest): Promise<[Array<SpannerDriverRow>, ...Array<unknown>]>
-  /** Used for reads given a signal: destroying the stream cancels the gRPC call. */
-  runStream(request: SpannerSqlRequest): SpannerDriverRowStream
-  end(): void
-}
-
-/** The driver's row stream (`PartialResultStream`): async-iterable and destroyable. */
-export interface SpannerDriverRowStream extends AsyncIterable<SpannerDriverRow> {
-  destroy(error?: Error): unknown
-  on(event: 'error', listener: (error: Error) => void): unknown
-}
-
-/** A driver session (`Session`). A snapshot made on it and never begun reads single-use. */
-export interface SpannerDriverSession {
-  snapshot(
-    bounds?: SpannerTimestampBounds,
-    queryOptions?: unknown
-  ): SpannerDriverSnapshot
-}
-
-/** The driver's session source, `database.sessionFactory_` (driver 8 and later). */
-export interface SpannerDriverSessionFactory {
-  getSession(
-    callback: (error: Error | null, session?: SpannerDriverSession | null) => void
-  ): void
-  /** True when `getSession` hands out the shared multiplexed session, which is never released. */
-  isMultiplexedEnabled?(): boolean
-}
-
-export interface SpannerDriverDatabase {
-  /** Database-level query options the driver sends with every read. */
-  queryOptions_?: unknown
-  sessionFactory_?: SpannerDriverSessionFactory
-  run(
-    request: SpannerSqlRequest,
-    bounds?: SpannerTimestampBounds
-  ): Promise<[Array<SpannerDriverRow>, ...Array<unknown>]>
-  runTransactionAsync<T>(
-    runFn: (transaction: SpannerDriverTransaction) => Promise<T>
-  ): Promise<T>
-  runTransactionAsync<T>(
-    options: SpannerDriverRunTransactionOptions,
-    runFn: (transaction: SpannerDriverTransaction) => Promise<T>
-  ): Promise<T>
-  getSnapshot(
-    bounds?: SpannerTimestampBounds
-  ): Promise<readonly [SpannerDriverSnapshot, ...Array<unknown>]>
-}
 
 /** Reads on `database.run`; each standalone DML statement in its own read-write transaction. */
 class DatabaseRunner {
@@ -136,186 +67,6 @@ class DatabaseRunner {
       await transaction.commit()
       return rows
     })
-  }
-}
-
-/** Matches `@google-cloud/spanner`'s `Snapshot._run` default retry cap when no timeout is set. */
-const MAX_STREAM_RESUMES = 10
-
-interface DriverRequestStreamConfig {
-  reqOpts?: { resumeToken?: Uint8Array | string }
-}
-
-interface DriverGrpcStream {
-  on(event: 'error', listener: (error: Error) => void): unknown
-}
-
-function resumeTokenKey(rawToken: Uint8Array | string | undefined): string {
-  if (typeof rawToken === 'string') {
-    return rawToken
-  }
-  if (rawToken && rawToken.length > 0) {
-    return Buffer.from(rawToken).toString('base64')
-  }
-  return ''
-}
-
-/**
- * `@google-cloud/spanner` 9.x bounds `Snapshot._run` (`database.run`) to 10
- * stream resumes without progress, whereas `partialResultStream` ignores
- * `maxResumeRetries` and retries transient or trailers-only stream errors
- * indefinitely. Cap consecutive attempts at the same resume token to match
- * `database.run`.
- */
-function boundedRunStream(
-  snapshot: SpannerDriverSnapshot,
-  request: SpannerSqlRequest
-): SpannerDriverRowStream {
-  const internalSnapshot = snapshot as SpannerDriverSnapshot & {
-    requestStream?: (config: DriverRequestStreamConfig) => DriverGrpcStream
-  }
-  const rawRequestStream = internalSnapshot.requestStream
-  if (typeof rawRequestStream !== 'function') {
-    return snapshot.runStream(request)
-  }
-
-  let attemptsAtToken = 0
-  let lastToken = ''
-  let lastError: Error | undefined
-
-  internalSnapshot.requestStream = function wrappedRequestStream(
-    config: DriverRequestStreamConfig
-  ): DriverGrpcStream {
-    const tokenKey = resumeTokenKey(config.reqOpts?.resumeToken)
-    if (tokenKey !== '' && tokenKey !== lastToken) {
-      lastToken = tokenKey
-      attemptsAtToken = 0
-    }
-    attemptsAtToken += 1
-    if (attemptsAtToken > MAX_STREAM_RESUMES + 1) {
-      const terminal = lastError ?? new Error('Spanner stream retries exhausted')
-      setImmediate(() => {
-        resultStream.destroy(terminal)
-      })
-      return new PassThrough()
-    }
-    const stream = rawRequestStream.call(this, config)
-    stream.on('error', (error: Error) => {
-      lastError = error
-    })
-    return stream
-  }
-
-  const resultStream = snapshot.runStream(request)
-  return resultStream
-}
-
-/**
- * A cancellable read. It streams from a driver snapshot because destroying a
- * snapshot's row stream cancels its gRPC call; the stream `database.runStream`
- * returns is a proxy whose destruction leaves the call running.
- */
-async function readCancellable(
-  database: SpannerDriverDatabase,
-  request: SpannerSqlRequest,
-  staleness: SpannerTimestampBounds | undefined,
-  signal: AbortSignal
-): Promise<Array<SpannerDriverRow>> {
-  const snapshot = await openCancellableSnapshot(database, staleness, signal)
-  try {
-    return await readStream(boundedRunStream(snapshot, request), signal)
-  } finally {
-    snapshot.end()
-  }
-}
-
-/**
- * On a multiplexed session (always, from driver 9.1) the snapshot is never
- * begun, so the read is single-use, as `database.run` reads: no BeginTransaction
- * round trip, and every staleness bound applies. A pooled session would have to
- * go back to the driver's pool, which it does not expose, so without
- * multiplexing the read runs on `database.getSnapshot`: a read-only transaction
- * that costs one BeginTransaction and takes no single-use bound.
- */
-async function openCancellableSnapshot(
-  database: SpannerDriverDatabase,
-  staleness: SpannerTimestampBounds | undefined,
-  signal: AbortSignal
-): Promise<SpannerDriverSnapshot> {
-  const sessions = database.sessionFactory_
-  if (sessions?.isMultiplexedEnabled?.()) {
-    const session = await untilAborted(multiplexedSession(sessions), signal)
-    return session.snapshot(staleness, database.queryOptions_)
-  }
-  if (
-    staleness?.maxStaleness !== undefined ||
-    staleness?.minReadTimestamp !== undefined
-  ) {
-    throw new SpannerInvalidArgumentError({
-      message:
-        'withSignal reads on a read-only snapshot unless the driver uses multiplexed sessions; a snapshot takes an exact staleness or a read timestamp, and maxStaleness and minReadTimestamp are single-use bounds'
-    })
-  }
-  const opening = database.getSnapshot(staleness).then(([snapshot]) => snapshot)
-  return untilAborted(opening, signal, (late) => late.end())
-}
-
-function multiplexedSession(
-  sessions: SpannerDriverSessionFactory
-): Promise<SpannerDriverSession> {
-  const { promise, resolve, reject } = Promise.withResolvers<SpannerDriverSession>()
-  sessions.getSession((error, session) => {
-    if (error || !session) {
-      reject(error ?? new Error('The driver returned no session'))
-      return
-    }
-    resolve(session)
-  })
-  return promise
-}
-
-/**
- * `pending`, or the signal's reason as soon as it aborts. `release` disposes of
- * a value that arrives after the abort.
- */
-async function untilAborted<T>(
-  pending: Promise<T>,
-  signal: AbortSignal,
-  release?: (late: T) => void
-): Promise<T> {
-  const { promise: aborted, reject } = Promise.withResolvers<never>()
-  const onAbort = (): void => {
-    reject(signal.reason)
-    pending.then(release).catch(() => undefined)
-  }
-  signal.addEventListener('abort', onAbort, { once: true })
-  try {
-    return await Promise.race([pending, aborted])
-  } finally {
-    signal.removeEventListener('abort', onAbort)
-  }
-}
-
-/** Collects a row stream; aborting the signal destroys it. */
-async function readStream(
-  stream: SpannerDriverRowStream,
-  signal: AbortSignal
-): Promise<Array<SpannerDriverRow>> {
-  // An error the stream emits before iteration attaches its own listener must not go unhandled.
-  stream.on('error', () => undefined)
-  const cancel = (): void => {
-    stream.destroy(
-      signal.reason instanceof Error ? signal.reason : new Error('aborted')
-    )
-  }
-  if (signal.aborted) {
-    cancel()
-  }
-  signal.addEventListener('abort', cancel, { once: true })
-  try {
-    return await Array.fromAsync(stream)
-  } finally {
-    signal.removeEventListener('abort', cancel)
   }
 }
 
@@ -416,6 +167,14 @@ export type SpannerRelationalQueries<TRelations extends AnyRelations> = {
   [K in keyof TRelations]: SpannerRelationalQueryBuilder<TRelations, TRelations[K]>
 }
 
+/** `tx.query.<table>`, whose queries take no signal or staleness. */
+export type SpannerTransactionRelationalQueries<TRelations extends AnyRelations> = {
+  [K in keyof TRelations]: SpannerTransactionRelationalQueryBuilder<
+    TRelations,
+    TRelations[K]
+  >
+}
+
 /** Options for a read-write `db.transaction`. */
 export interface SpannerTransactionOptions {
   /** ABORTED re-executions allowed on top of the first attempt. */
@@ -449,7 +208,7 @@ export interface SpannerReadOnlyTransaction<
   ): SpannerTransactionSelectBuilder<TSelection>
   $count(table: AnySpannerTable | SQL, where?: SQL): Promise<number>
   execute<T = Array<Record<string, unknown>>>(query: SQL): SpannerTransactionRaw<T>
-  query: SpannerRelationalQueries<TRelations>
+  query: SpannerTransactionRelationalQueries<TRelations>
 }
 
 /** Options for a `db.transaction` that buffers mutations until commit. */
@@ -471,13 +230,14 @@ export interface SpannerMutationTransaction {
 
 /**
  * The surface a read-write transaction callback receives. Identical to
- * `SpannerTransaction` except that its selects omit `withStaleness` (single-use
- * bounded reads cannot run on an open transaction), and its selects and raw SQL
- * omit `withSignal` (the driver retries the whole callback).
+ * `SpannerTransaction` except that its reads omit `withStaleness` (single-use
+ * bounded reads cannot run on an open transaction) and `withSignal` (the driver
+ * retries the whole callback).
  */
 export type SpannerReadWriteTransaction<
   TRelations extends AnyRelations = EmptyRelations
-> = Omit<SpannerTransaction<TRelations>, 'select' | 'execute'> & {
+> = Omit<SpannerTransaction<TRelations>, 'select' | 'execute' | 'query'> & {
+  readonly query: SpannerTransactionRelationalQueries<TRelations>
   select(): SpannerTransactionSelectBuilder<undefined>
   select<TSelection extends SpannerSelectedFields>(
     fields: TSelection

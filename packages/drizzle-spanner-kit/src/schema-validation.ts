@@ -1,3 +1,4 @@
+import { schemaOf } from './names.js'
 import { type KeyPart, type SpannerEntity } from './snapshot.js'
 
 function invalid(path: string, message: string): never {
@@ -59,6 +60,9 @@ function parseEntity(value: unknown, path: string): SpannerEntity {
   const entity = object(value, path)
   const entityType = entity.entityType
   switch (entityType) {
+    case 'schemas': {
+      return { entityType, name: snapshotString(entity.name, `${path}.name`) }
+    }
     case 'tables': {
       const name = snapshotString(entity.name, `${path}.name`)
       if (entity.interleave === null) {
@@ -167,6 +171,15 @@ function validateReferences(entities: Array<SpannerEntity>, source: string): voi
       .filter((entity) => entity.entityType === 'tables')
       .map((table) => [table.name, table])
   )
+  const schemas = new Set(
+    entities.flatMap((entity) => (entity.entityType === 'schemas' ? [entity.name] : []))
+  )
+  const checkSchema = (name: string, path: string): void => {
+    const schema = schemaOf(name)
+    if (schema !== undefined && !schemas.has(schema)) {
+      invalid(path, `is in missing schema "${schema}"`)
+    }
+  }
   const columns = new Map<string, Set<string>>()
   const primaryKeys = new Set<string>()
   const identities = new Set<string>()
@@ -226,11 +239,21 @@ function validateReferences(entities: Array<SpannerEntity>, source: string): voi
   for (const entity of entities) {
     switch (entity.entityType) {
       case 'tables': {
+        checkSchema(entity.name, `${source} table "${entity.name}"`)
         if (!primaryKeys.has(entity.name)) {
           invalid(source, `table "${entity.name}" has no primary key`)
         }
         if (!columns.has(entity.name)) {
           invalid(source, `table "${entity.name}" has no columns`)
+        }
+        if (
+          entity.interleave &&
+          schemaOf(entity.interleave.parent) !== schemaOf(entity.name)
+        ) {
+          invalid(
+            source,
+            `interleaves "${entity.name}" in "${entity.interleave.parent}", which is in another schema`
+          )
         }
         const visited = new Set<string>([entity.name])
         let parent = entity.interleave?.parent
@@ -255,6 +278,12 @@ function validateReferences(entities: Array<SpannerEntity>, source: string): voi
           `${source} ${entity.entityType} on "${entity.table}"`
         )
         if (entity.entityType === 'indexes') {
+          if (schemaOf(entity.name) !== schemaOf(entity.table)) {
+            invalid(
+              `${source} index "${entity.name}"`,
+              `must be in the schema of its table "${entity.table}"`
+            )
+          }
           checkColumns(
             entity.table,
             entity.storing,
@@ -273,9 +302,13 @@ function validateReferences(entities: Array<SpannerEntity>, source: string): voi
         }
         break
       }
+      case 'sequences': {
+        checkSchema(entity.name, `${source} sequence "${entity.name}"`)
+        break
+      }
       case 'checks':
       case 'columns':
-      case 'sequences': {
+      case 'schemas': {
         break
       }
     }

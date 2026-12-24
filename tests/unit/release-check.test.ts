@@ -28,6 +28,19 @@ describe('findReleaseIssues', () => {
     ).toEqual([])
   })
 
+  it('flags a kit that accepts another adapter version than the one released with it', () => {
+    expect(
+      findReleaseIssues('v0.2.0', [
+        {
+          ...pkg('drizzle-spanner-kit', '0.2.0', '## 0.2.0\n'),
+          adapterPeer: '0.1.0'
+        }
+      ])
+    ).toEqual([
+      'drizzle-spanner-kit accepts drizzle-spanner 0.1.0 but the tag says 0.2.0'
+    ])
+  })
+
   it('accepts release-please linked version headings', () => {
     expect(
       findReleaseIssues('v0.2.0', [

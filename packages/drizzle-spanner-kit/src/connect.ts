@@ -1,5 +1,6 @@
 import { type SpannerDriverDatabase, type SpannerSqlRequest } from 'drizzle-spanner'
 import { type SpannerDriverDatabaseWithDdl } from 'drizzle-spanner/migrator'
+import { setTimeout } from 'node:timers/promises'
 import { type SpannerKitDatabaseConfig } from './config.js'
 
 /** The published request shape with `params`/`types` optional — kit reads carry none. */
@@ -19,6 +20,24 @@ export type KitDriverDatabase = SpannerDriverDatabase &
 export interface KitConnection {
   database: KitDriverDatabase
   close(): Promise<void>
+}
+
+const CLOSE_TIMEOUT_MS = 1000
+
+/**
+ * Closes the driver client. Early 8.x drivers close it but return a promise
+ * that never settles, so the wait is bounded.
+ */
+export async function closeSpanner(spanner: { close(): unknown }): Promise<void> {
+  const waited = new AbortController()
+  try {
+    await Promise.race([
+      spanner.close(),
+      setTimeout(CLOSE_TIMEOUT_MS, undefined, { signal: waited.signal })
+    ])
+  } finally {
+    waited.abort()
+  }
 }
 
 /**
@@ -48,7 +67,7 @@ export async function connectDatabase(
     database,
     async close() {
       await database.close()
-      await spanner.close()
+      await closeSpanner(spanner)
     }
   }
 }

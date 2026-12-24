@@ -24,18 +24,20 @@ driver's `Database` structurally and never imports the package itself, so
 
 ### Tested versions
 
-CI runs the integration suite against each entry in this matrix; a breaking
-`drizzle-orm` beta fails here, not in your application.
+CI runs the integration suite against each entry in this matrix. The
+`drizzle-orm` peer range names exactly the prereleases listed here, because the
+adapter needs private APIs that any prerelease can change. The driver range
+starts at the oldest version listed.
 
 <!-- tested-versions:start -->
 
-| drizzle-orm  | Runtimes              |
-| ------------ | --------------------- |
-| `1.0.0-rc.6` | Node 22, Node 24, Bun |
+| drizzle-orm  | @google-cloud/spanner | Runtimes              |
+| ------------ | --------------------- | --------------------- |
+| `1.0.0-rc.6` | `8.6.0`, `9.1.1`      | Node 22, Node 24, Bun |
 
 <!-- tested-versions:end -->
 
-This table is generated from
+This table and both packages' peer ranges are generated from
 [`.github/tested-versions.json`](.github/tested-versions.json) by
 `node scripts/sync-tested-versions.ts`; CI fails when they drift.
 
@@ -75,7 +77,7 @@ const rows = await db.select().from(singers)
 
 ### Named schemas and timestamps
 
-Use `schema.table` for a table in an existing named schema. Each part is quoted
+Use `schema.table` for a table in a named schema. Each part is quoted
 separately. The default `timestamp()` maps to a JavaScript Date with millisecond
 precision. Choose string mode for RFC 3339 values with up to nine fractional digits.
 
@@ -91,9 +93,9 @@ await db.insert(samples).values({
 })
 ```
 
-Queries and buffered mutations support named schemas. Keep those tables out
-of the schema exports passed to drizzle-spanner-kit, which manages only the
-default schema.
+Queries, buffered mutations, `sequence('inventory.stock')` and
+drizzle-spanner-kit support named schemas. The kit creates a schema with its
+first table or sequence and puts an index in the schema of its table.
 
 ### Primary keys
 
@@ -252,7 +254,8 @@ const withAlbums = await db.query.singers.findMany({
 
 Nested collections compile to correlated `ARRAY(SELECT AS STRUCT ...)`
 subqueries — one round trip, and Spanner's most efficient read path for
-interleaved children.
+interleaved children. They take the same `withRequestOptions`, `withSignal` and
+`withStaleness` as a select.
 
 ## Transactions
 
@@ -359,7 +362,8 @@ const { sql: text, params } = mockDb.select().from(singers).toSQL()
 ```
 
 Raw SQL takes the same request options as the builders, and a raw read takes a
-signal. Raw DML refuses a signal, because it could commit after the abort:
+signal and a staleness bound. Raw DML refuses both: it could commit after the
+abort, and it always runs at the current timestamp.
 
 ```ts
 const page = await db
@@ -424,6 +428,12 @@ await migrate(db, { migrationsFolder: './drizzle' })
 Applied migrations are recorded in a `drizzle_migrations` bookkeeping table
 (UUID primary key and a sha256 hash per migration), so re-running is a no-op.
 
+Spanner keeps the statements before one that fails. The migrator records them in
+`drizzle_migration_progress`, so after you fix the data or edit the failed
+statement, the next run continues from there. Several processes can migrate at
+once: they share one schema operation per migration and wait for it. See
+[ADR 0003](docs/adr/0003-resumable-migrations.md).
+
 Two more commands round out the workflow: `pull` introspects an existing
 database (`INFORMATION_SCHEMA` — tables, columns, interleaving, indexes,
 sequences, foreign keys, check constraints) into schema files and a baseline
@@ -466,4 +476,5 @@ read, schema applied via `push`).
 - [Specification](docs/spec/drizzle-spanner.md)
 - [ADR 0001 — UPDATE/DELETE without WHERE](docs/adr/0001-update-delete-without-where.md)
 - [ADR 0002 — Upsert via INSERT OR UPDATE](docs/adr/0002-upsert-via-insert-or-update.md)
+- [ADR 0003 — Resumable migrations](docs/adr/0003-resumable-migrations.md)
 - [Drizzle discussion #2439 — Spanner support](https://github.com/drizzle-team/drizzle-orm/discussions/2439)

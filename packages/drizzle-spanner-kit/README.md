@@ -44,7 +44,9 @@ Options:
 | `--yes`                | `push`             | Apply the printed plan without prompting                          |
 
 `migrate` records applied migrations in a `drizzle_migrations` table (UUID
-primary key, sha256 hash per migration), so re-running is a no-op.
+primary key, sha256 hash per migration), so re-running is a no-op. If a
+statement fails, the ones before it stay applied and the next run continues with
+the one that failed; you can edit it first.
 Applications that migrate at startup can use the runtime migrator from
 `drizzle-spanner/migrator` instead; it consumes the same migration folder.
 
@@ -76,6 +78,7 @@ export default defineConfig({
 | ----------------------- | -------------------- | --------------- | -------------------------------------------------- |
 | `schema`                | `string \| string[]` | yes             | Schema module path(s); relative to the config file |
 | `out`                   | `string`             | no              | Migrations folder, default `./drizzle`             |
+| `schemaFilter`          | `string[]`           | no              | Named schemas for `pull` and `push`, see below     |
 | `database.project`      | `string`             | for db commands | GCP project id                                     |
 | `database.instance`     | `string`             | for db commands | Spanner instance id                                |
 | `database.database`     | `string`             | for db commands | Database id                                        |
@@ -83,6 +86,18 @@ export default defineConfig({
 
 `.js` and `.mjs` config files also load. Relative `schema` and `out` paths
 resolve against the config file's directory.
+
+## Named schemas
+
+`spannerTable('inventory.items', ...)` puts a table in the named schema
+`inventory`, and `generate` creates the schema first. Its indexes go in the same
+schema. Interleaved tables must share their parent's schema.
+
+`pull` reads the default schema, plus the named ones in `schemaFilter`. `push`
+compares the default schema, those in `schemaFilter`, and every schema the
+schema module puts a table or sequence in. It never touches another schema. To
+have `push` drop a schema that your module no longer mentions, list it in
+`schemaFilter`.
 
 ## Refuse-and-explain diagnostics
 
@@ -102,10 +117,11 @@ column, backfill, migrate readers, drop the old column.
 | `column-type-change`      | Only `STRING`/`BYTES` length changes and `STRING`<->`BYTES` conversions are alterable; anything else is not. | New column, backfill, swap                                                            |
 | `generated-column-change` | A generated / identity column definition cannot be altered.                                                  | New column, backfill, swap                                                            |
 | `column-rename`           | Spanner has no `RENAME COLUMN`, so a confirmed rename cannot be executed as one.                             | New column, backfill, swap                                                            |
+| `table-rename`            | Spanner cannot rename a table in a named schema, or move one between schemas.                                | New table, backfill, swap                                                             |
 | `ambiguous-rename`        | A dropped table/column has same-shaped created candidates; the differ will not guess which are renames.      | Run interactively to resolve, or pass `--accept-drops` to treat them as drop + create |
 
-Table renames are not refused: Spanner has `ALTER TABLE ... RENAME TO`, and
-interactive runs offer rename resolution for dropped tables with candidates.
+Table renames in the default schema are not refused: Spanner has
+`RENAME TABLE`, and interactive runs offer rename resolution for dropped tables with candidates.
 
 ## License
 
