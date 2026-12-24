@@ -29,7 +29,7 @@
     },
     "packages/drizzle-spanner-kit": {
       "name": "drizzle-spanner-kit",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "bin": {
         "drizzle-spanner-kit": "./dist/cli.js",
       },
@@ -39,7 +39,7 @@
       "peerDependencies": {
         "@google-cloud/spanner": ">=8.6.0 <10.0.0",
         "drizzle-orm": "1.0.0-rc.6",
-        "drizzle-spanner": "0.4.0",
+        "drizzle-spanner": "0.5.0",
       },
       "optionalPeers": [
         "@google-cloud/spanner",
@@ -59,7 +59,7 @@
     "drizzle-orm": "1.0.0-rc.6",
     "expect": "30.5.2",
     "jest-mock": "30.5.2",
-    "lint-staged": "17.7.0",
+    "lint-staged": "17.7.1",
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
     "oxlint-tsgolint": "7.0.2008",
@@ -565,7 +565,7 @@
 
     "jws": ["jws@4.0.1", "", { "dependencies": { "jwa": "^2.0.1", "safe-buffer": "^5.0.1" } }, "sha512-EKI/M/yqPncGUUh44xz0PxSidXFr/+r0pA70+gIYhjv+et7yxM+s29Y+VGDkovRofQem0fs7Uvf4+YmAdyRduA=="],
 
-    "lint-staged": ["lint-staged@17.7.0", "", { "dependencies": { "picomatch": "^4.0.7", "string-argv": "^0.4.0", "tinyexec": "^1.4.0" }, "optionalDependencies": { "yaml": "^2.9.1" }, "bin": { "lint-staged": "bin/lint-staged.js" } }, "sha512-Sd6NxkMgy7tSRicpCTSUWxnE6gIdAdaZvHGqo/AVlhkosx5YbN+TGAY5Vz8qMn/4KKTceXRQidrkYd6paMybRw=="],
+    "lint-staged": ["lint-staged@17.7.1", "", { "dependencies": { "picomatch": "^4.0.7", "string-argv": "^0.4.0", "tinyexec": "^1.4.0" }, "optionalDependencies": { "yaml": "^2.9.1" }, "bin": { "lint-staged": "bin/lint-staged.js" } }, "sha512-JdwpDBcnWeHQY1XLVQVErxcpt5ty2s0u4gAEQ36n8GuJIa32R6w9FDg6uRJlPHt9jPigKHpM/TQkpWqkTvxj5Q=="],
 
     "lodash.camelcase": ["lodash.camelcase@4.3.0", "", {}, "sha512-TwuEnCnxbc3rAvhf/LbG7tJUDzhqXyFnv3dtzLOPgCG/hODL7WFnsbwktkD7yUV0RrreP/l1PALq/YSg6VvjlA=="],
 
