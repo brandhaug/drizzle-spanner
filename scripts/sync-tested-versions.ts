@@ -1,13 +1,15 @@
 // Single source of truth for the tested-versions story:
 // .github/tested-versions.json drives the CI matrices (via fromJSON in
 // ci.yml) and this script renders the same file into the README table
-// between the tested-versions markers. CI runs `--check` so the two can
-// never drift; a new drizzle-orm beta is added to the JSON file only.
+// between the tested-versions markers and into both packages' peer ranges.
+// CI runs `--check` so they can never drift; a new drizzle-orm prerelease or
+// driver version is added to the JSON file only.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export interface TestedVersions {
   'drizzle-orm': Array<string>
+  '@google-cloud/spanner': Array<string>
   node: Array<string>
   bun: boolean
 }
@@ -24,8 +26,12 @@ export function renderTestedVersionsTable(versions: TestedVersions): string {
     ...(versions.bun ? ['Bun'] : [])
   ].join(', ')
   const rows = [
-    ['drizzle-orm', 'Runtimes'],
-    ...versions['drizzle-orm'].map((v) => [`\`${v}\``, runtimes])
+    ['drizzle-orm', '@google-cloud/spanner', 'Runtimes'],
+    ...versions['drizzle-orm'].map((v) => [
+      `\`${v}\``,
+      versions['@google-cloud/spanner'].map((driver) => `\`${driver}\``).join(', '),
+      runtimes
+    ])
   ]
   const widths = rows[0]!.map((_, column) =>
     Math.max(...rows.map((row) => row[column]!.length))
@@ -40,6 +46,35 @@ export function renderTestedVersionsTable(versions: TestedVersions): string {
     ...body.map(line),
     ''
   ].join('\n')
+}
+
+/**
+ * The peer ranges the tested versions allow. Drizzle prereleases change private
+ * APIs this adapter needs, so only the tested ones match. The driver follows
+ * semver: every release from the oldest tested one to the end of the newest
+ * tested major matches.
+ */
+export function testedPeerRanges(
+  versions: TestedVersions
+): Record<'drizzle-orm' | '@google-cloud/spanner', string> {
+  const drivers = versions['@google-cloud/spanner']
+  const newestMajor = Math.max(
+    ...drivers.map((version) => Number.parseInt(version, 10))
+  )
+  return {
+    'drizzle-orm': versions['drizzle-orm'].join(' || '),
+    '@google-cloud/spanner': `>=${drivers[0]} <${newestMajor + 1}.0.0`
+  }
+}
+
+/** A package.json with its peer ranges replaced and everything else as it was. */
+export function replacePeerRanges(
+  manifest: string,
+  ranges: Record<string, string>
+): string {
+  const parsed = JSON.parse(manifest) as { peerDependencies: Record<string, string> }
+  Object.assign(parsed.peerDependencies, ranges)
+  return `${JSON.stringify(parsed, null, 2)}\n`
 }
 
 export function replaceTestedVersions(readme: string, table: string): string {
@@ -60,20 +95,33 @@ function main(check: boolean): void {
   const versions = JSON.parse(
     readFileSync(join(root, '.github/tested-versions.json'), 'utf8')
   ) as TestedVersions
-  const readmePath = join(root, 'README.md')
-  const readme = readFileSync(readmePath, 'utf8')
-  const updated = replaceTestedVersions(readme, renderTestedVersionsTable(versions))
-  if (updated === readme) {
-    return
+  const ranges = testedPeerRanges(versions)
+  const table = renderTestedVersionsTable(versions)
+  const targets = [
+    { path: 'README.md', update: (text: string) => replaceTestedVersions(text, table) },
+    ...['package.json', 'packages/drizzle-spanner-kit/package.json'].map((path) => ({
+      path,
+      update: (text: string) => replacePeerRanges(text, ranges)
+    }))
+  ]
+  let stale = false
+  for (const { path, update } of targets) {
+    const current = readFileSync(join(root, path), 'utf8')
+    const updated = update(current)
+    if (updated === current) {
+      continue
+    }
+    if (check) {
+      stale = true
+      console.error(`${path} is out of sync with .github/tested-versions.json`)
+    } else {
+      writeFileSync(join(root, path), updated)
+    }
   }
-  if (check) {
-    console.error(
-      'README tested-versions table is out of sync with .github/tested-versions.json.\n' +
-        'Run: node scripts/sync-tested-versions.ts'
-    )
+  if (stale) {
+    console.error('Run: node scripts/sync-tested-versions.ts')
     process.exit(1)
   }
-  writeFileSync(readmePath, updated)
 }
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {

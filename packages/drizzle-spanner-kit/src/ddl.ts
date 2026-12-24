@@ -14,6 +14,11 @@ function escapeIdentifier(name: string): string {
   return `\`${name}\``
 }
 
+/** A table, index or sequence name, each part of `schema.name` quoted on its own. */
+function escapeName(name: string): string {
+  return name.split('.').map(escapeIdentifier).join('.')
+}
+
 function keyPartsSql(parts: Array<KeyPart>): string {
   return parts
     .map(
@@ -55,7 +60,7 @@ function columnDefinitionSql(column: ColumnEntity): string {
 export function foreignKeyConstraintSql(fk: ForeignKeyEntity): string {
   const columns = fk.columns.map(escapeIdentifier).join(', ')
   const foreignColumns = fk.foreignColumns.map(escapeIdentifier).join(', ')
-  let constraint = `CONSTRAINT ${escapeIdentifier(fk.name)} FOREIGN KEY (${columns}) REFERENCES ${escapeIdentifier(fk.foreignTable)} (${foreignColumns})`
+  let constraint = `CONSTRAINT ${escapeIdentifier(fk.name)} FOREIGN KEY (${columns}) REFERENCES ${escapeName(fk.foreignTable)} (${foreignColumns})`
   // NO ACTION is Spanner's default; stating CASCADE only keeps DDL minimal.
   if (fk.onDelete === 'cascade') {
     constraint += ' ON DELETE CASCADE'
@@ -74,11 +79,11 @@ export function createTableSql(
   checks: Array<CheckEntity>
 ): string {
   const lines = [...columns.map(columnDefinitionSql), ...checks.map(checkConstraintSql)]
-  let statement = `CREATE TABLE ${escapeIdentifier(table.name)} (\n${lines
+  let statement = `CREATE TABLE ${escapeName(table.name)} (\n${lines
     .map((line) => `  ${line}`)
     .join(',\n')}\n) PRIMARY KEY (${keyPartsSql(primaryKey.columns)})`
   if (table.interleave) {
-    statement += `,\n  INTERLEAVE IN PARENT ${escapeIdentifier(table.interleave.parent)} ON DELETE ${onDeleteSql(table.interleave.onDelete)}`
+    statement += `,\n  INTERLEAVE IN PARENT ${escapeName(table.interleave.parent)} ON DELETE ${onDeleteSql(table.interleave.onDelete)}`
   }
   return statement
 }
@@ -86,61 +91,69 @@ export function createTableSql(
 export function createIndexSql(index: IndexEntity): string {
   const unique = index.unique ? 'UNIQUE ' : ''
   const nullFiltered = index.nullFiltered ? 'NULL_FILTERED ' : ''
-  let statement = `CREATE ${unique}${nullFiltered}INDEX ${escapeIdentifier(index.name)} ON ${escapeIdentifier(index.table)} (${keyPartsSql(index.columns)})`
+  let statement = `CREATE ${unique}${nullFiltered}INDEX ${escapeName(index.name)} ON ${escapeName(index.table)} (${keyPartsSql(index.columns)})`
   if (index.storing.length > 0) {
     statement += ` STORING (${index.storing.map(escapeIdentifier).join(', ')})`
   }
   return statement
 }
 
+export function createSchemaSql(name: string): string {
+  return `CREATE SCHEMA ${escapeIdentifier(name)}`
+}
+
+export function dropSchemaSql(name: string): string {
+  return `DROP SCHEMA ${escapeIdentifier(name)}`
+}
+
 export function createSequenceSql(sequence: SequenceEntity): string {
-  return `CREATE SEQUENCE ${escapeIdentifier(sequence.name)} OPTIONS (sequence_kind = '${sequence.kind}')`
+  return `CREATE SEQUENCE ${escapeName(sequence.name)} OPTIONS (sequence_kind = '${sequence.kind}')`
 }
 
 export function dropTableSql(name: string): string {
-  return `DROP TABLE ${escapeIdentifier(name)}`
+  return `DROP TABLE ${escapeName(name)}`
 }
 
 export function dropIndexSql(name: string): string {
-  return `DROP INDEX ${escapeIdentifier(name)}`
+  return `DROP INDEX ${escapeName(name)}`
 }
 
 export function dropSequenceSql(name: string): string {
-  return `DROP SEQUENCE ${escapeIdentifier(name)}`
+  return `DROP SEQUENCE ${escapeName(name)}`
 }
 
 export function renameTableSql(oldName: string, newName: string): string {
-  return `RENAME TABLE ${escapeIdentifier(oldName)} TO ${escapeIdentifier(newName)}`
+  return `RENAME TABLE ${escapeName(oldName)} TO ${escapeName(newName)}`
 }
 
 export function addColumnSql(column: ColumnEntity): string {
-  return `ALTER TABLE ${escapeIdentifier(column.table)} ADD COLUMN ${columnDefinitionSql(column)}`
+  return `ALTER TABLE ${escapeName(column.table)} ADD COLUMN ${columnDefinitionSql(column)}`
 }
 
 export function dropColumnSql(table: string, column: string): string {
-  return `ALTER TABLE ${escapeIdentifier(table)} DROP COLUMN ${escapeIdentifier(column)}`
+  return `ALTER TABLE ${escapeName(table)} DROP COLUMN ${escapeIdentifier(column)}`
 }
 
 /** Restates type and nullability: `ALTER COLUMN c STRING(MAX) NOT NULL`. */
 export function alterColumnTypeSql(column: ColumnEntity): string {
-  return `ALTER TABLE ${escapeIdentifier(column.table)} ALTER COLUMN ${escapeIdentifier(column.name)} ${column.type}${column.notNull ? ' NOT NULL' : ''}`
+  return `ALTER TABLE ${escapeName(column.table)} ALTER COLUMN ${escapeIdentifier(column.name)} ${column.type}${column.notNull ? ' NOT NULL' : ''}`
 }
 
 export function alterColumnDefaultSql(column: ColumnEntity): string {
   const action =
     column.default === null ? 'DROP DEFAULT' : `SET DEFAULT (${column.default})`
-  return `ALTER TABLE ${escapeIdentifier(column.table)} ALTER COLUMN ${escapeIdentifier(column.name)} ${action}`
+  return `ALTER TABLE ${escapeName(column.table)} ALTER COLUMN ${escapeIdentifier(column.name)} ${action}`
 }
 
 export function alterColumnCommitTimestampSql(column: ColumnEntity): string {
   const value = column.allowCommitTimestamp ? 'true' : 'null'
-  return `ALTER TABLE ${escapeIdentifier(column.table)} ALTER COLUMN ${escapeIdentifier(column.name)} SET OPTIONS (allow_commit_timestamp = ${value})`
+  return `ALTER TABLE ${escapeName(column.table)} ALTER COLUMN ${escapeIdentifier(column.name)} SET OPTIONS (allow_commit_timestamp = ${value})`
 }
 
 export function addConstraintSql(table: string, constraint: string): string {
-  return `ALTER TABLE ${escapeIdentifier(table)} ADD ${constraint}`
+  return `ALTER TABLE ${escapeName(table)} ADD ${constraint}`
 }
 
 export function dropConstraintSql(table: string, name: string): string {
-  return `ALTER TABLE ${escapeIdentifier(table)} DROP CONSTRAINT ${escapeIdentifier(name)}`
+  return `ALTER TABLE ${escapeName(table)} DROP CONSTRAINT ${escapeIdentifier(name)}`
 }

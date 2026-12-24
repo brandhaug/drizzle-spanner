@@ -63,6 +63,7 @@
     "check:pack": "node scripts/check-pack.ts",
     "test:integration": "bun test tests/integration packages/drizzle-spanner-kit/tests/integration --timeout 180000",
     "test:integration:bun": "bun test tests/integration packages/drizzle-spanner-kit/tests/integration --timeout 180000",
+    "test:integration:node": "node --import ./tests/node/register.ts --test --test-timeout=180000 'tests/integration/*.test.ts' 'packages/drizzle-spanner-kit/tests/integration/*.test.ts'",
     "emulator:up": "docker compose up -d",
     "emulator:down": "docker compose down",
     "emulator:bootstrap": "node scripts/emulator-bootstrap.ts",
@@ -76,6 +77,8 @@
     "@types/bun": "1.4.0",
     "@types/node": "catalog:",
     "drizzle-orm": "catalog:",
+    "expect": "catalog:",
+    "jest-mock": "catalog:",
     "lint-staged": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
@@ -84,8 +87,8 @@
     "typescript": "catalog:"
   },
   "peerDependencies": {
-    "@google-cloud/spanner": ">=7.0.0",
-    "drizzle-orm": ">=1.0.0-rc.6 <1.0.0"
+    "@google-cloud/spanner": ">=8.6.0 <10.0.0",
+    "drizzle-orm": "1.0.0-rc.6"
   },
   "peerDependenciesMeta": {
     "@google-cloud/spanner": {
@@ -106,6 +109,8 @@
     "@google-cloud/spanner": "9.1.1",
     "@types/node": "26.6.12",
     "drizzle-orm": "1.0.0-rc.6",
+    "expect": "30.5.2",
+    "jest-mock": "30.5.2",
     "lint-staged": "17.7.0",
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",

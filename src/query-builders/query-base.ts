@@ -15,10 +15,10 @@ import {
   type SpannerPreparedQuery,
   type SpannerQueryMetadata,
   type SpannerRequestOptions,
+  type SpannerRunOptions,
   type SpannerSession
 } from '../session.js'
 import { NO_CLIENT_MESSAGE } from '../session.js'
-import { type SpannerTimestampBounds } from '../staleness.js'
 import { type SpannerColumns, type SpannerTable } from '../table.js'
 import { TableColumns } from '../symbols.js'
 import { type SpannerSelectedFields } from './select-fields.js'
@@ -39,56 +39,54 @@ export function mapRowToParams(
 }
 
 /** How a statement runs besides its SQL. A set operation runs with its first select's. */
-export interface SpannerRequestState {
-  /** Set by `SpannerSelect.withStaleness`. */
-  staleness?: SpannerTimestampBounds
-  /** Set by `withSignal` on reads. */
-  signal?: AbortSignal
+export interface SpannerRequestState extends SpannerRunOptions {
+  /** Set by `withRequestOptions`. */
   requestOptions?: SpannerRequestOptions
 }
 
 /**
- * Shared executable-query shape of the four builders: compile via `getSQL()`,
- * prepare against the session (or throw the mock guard), execute.
+ * Everything that runs on the session: the builders, relational queries and raw
+ * SQL. The request options live here, so every kind of statement sends them.
  */
-export abstract class SpannerQueryBase<TResult>
+export abstract class SpannerStatement<TResult>
   extends QueryPromise<TResult>
   implements SQLWrapper
 {
-  static override readonly [entityKind]: string = 'SpannerQueryBase'
+  static override readonly [entityKind]: string = 'SpannerStatement'
 
   declare readonly _: { readonly dialect: 'spanner'; readonly result: TResult }
-
-  /**
-   * Spanner request options for this statement: a `requestTag` that names it in
-   * Spanner's query statistics, and the CPU scheduling `priority`.
-   */
-  withRequestOptions(options: SpannerRequestOptions): this {
-    this.requestState = { ...this.requestState, requestOptions: options }
-    return this
-  }
 
   constructor(
     protected readonly session: SpannerSession | undefined,
     protected readonly dialect: SpannerDialect,
+    /** Undefined for raw SQL, whose kind the session reads from its text. */
     private readonly queryType: SpannerQueryMetadata['type'],
     protected requestState: SpannerRequestState = {}
   ) {
     super()
   }
 
+  /**
+   * Spanner request options for this statement: a `requestTag` that names it in
+   * Spanner's query statistics, and the CPU scheduling `priority`.
+   */
+  withRequestOptions(options: SpannerRequestOptions): this {
+    return this.setRequestState({ requestOptions: options })
+  }
+
+  protected setRequestState(state: SpannerRequestState): this {
+    this.requestState = { ...this.requestState, ...state }
+    return this
+  }
+
   /** @internal */
   abstract getSQL(): SQL
 
-  /** The selection rows map through; undefined for DML without `.returning()`. */
-  protected abstract selection(): SelectedFieldsOrdered | undefined
-
-  /** Maps rows of `fields` when the default mapping does not fit; a join's nullable tables need one. */
-  protected rowsMapper(
-    _fields: SelectedFieldsOrdered
-  ): ((rows: Array<Array<unknown>>) => TResult) | undefined {
-    return undefined
-  }
+  /** Compiles the statement and says how its rows map. */
+  protected abstract prepareOn(
+    session: SpannerSession,
+    metadata: SpannerQueryMetadata
+  ): SpannerPreparedQuery<TResult>
 
   toSQL(): Query {
     const { sql, params } = this.dialect.sqlToQuery(this.getSQL())
@@ -100,17 +98,38 @@ export abstract class SpannerQueryBase<TResult>
     if (!this.session) {
       throw new Error(NO_CLIENT_MESSAGE)
     }
+    return this.prepareOn(this.session, { type: this.queryType, ...this.requestState })
+  }
+
+  override execute(): Promise<TResult> {
+    return this._prepare().execute()
+  }
+}
+
+/** Shared shape of the four builders: a selection of columns, or a mutation. */
+export abstract class SpannerQueryBase<TResult> extends SpannerStatement<TResult> {
+  static override readonly [entityKind]: string = 'SpannerQueryBase'
+
+  /** The selection rows map through; undefined for DML without `.returning()`. */
+  protected abstract selection(): SelectedFieldsOrdered | undefined
+
+  /** Maps rows of `fields` when the default mapping does not fit; a join's nullable tables need one. */
+  protected rowsMapper(
+    _fields: SelectedFieldsOrdered
+  ): ((rows: Array<Array<unknown>>) => TResult) | undefined {
+    return undefined
+  }
+
+  protected prepareOn(
+    session: SpannerSession,
+    metadata: SpannerQueryMetadata
+  ): SpannerPreparedQuery<TResult> {
     const fields = this.selection()
-    return this.session.prepareQuery<TResult>(
+    return session.prepareQuery<TResult>(
       this.dialect.sqlToQuery(this.getSQL()),
       fields,
       fields ? this.rowsMapper(fields) : () => undefined as TResult,
-      {
-        type: this.queryType,
-        staleness: this.requestState.staleness,
-        requestOptions: this.requestState.requestOptions,
-        signal: this.requestState.signal
-      }
+      metadata
     )
   }
 
@@ -128,7 +147,7 @@ export abstract class SpannerQueryBase<TResult>
       this.writeMutation(sink)
       return Promise.resolve(undefined as TResult)
     }
-    return this._prepare().execute()
+    return super.execute()
   }
 }
 

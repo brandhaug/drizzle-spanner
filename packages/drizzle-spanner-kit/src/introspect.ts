@@ -1,5 +1,7 @@
+import { MIGRATOR_TABLES } from 'drizzle-spanner/migrator'
+import { localName } from './names.js'
 import { validateSchemaEntities } from './schema-validation.js'
-import { type KitDriverDatabase } from './connect.js'
+import { type KitDriverDatabase, type KitSqlRequest } from './connect.js'
 import {
   type ColumnEntity,
   type ForeignKeyAction,
@@ -9,12 +11,21 @@ import {
   type SpannerEntity
 } from './snapshot.js'
 
-const BOOKKEEPING_TABLE = 'drizzle_migrations'
-
 type Row = Record<string, unknown>
 
-async function query(database: KitDriverDatabase, sql: string): Promise<Array<Row>> {
-  const [rows] = await database.run({ sql, json: true })
+/** Reads catalog rows of the given schemas; `@schemas` in `sql` is their list. */
+async function query(
+  database: KitDriverDatabase,
+  sql: string,
+  schemas: Array<string>
+): Promise<Array<Row>> {
+  const request: KitSqlRequest = {
+    sql,
+    params: { schemas },
+    types: { schemas: { type: 'array', child: 'string' } },
+    json: true
+  }
+  const [rows]: [Array<unknown>, ...Array<unknown>] = await database.run(request)
   return rows as Array<Row>
 }
 
@@ -36,15 +47,28 @@ function toOnDelete(rule: string | null): ForeignKeyAction {
   return rule === 'CASCADE' ? 'cascade' : 'noAction'
 }
 
+/** A name with its schema in front, unless that is the default schema (`''`). */
+function qualified(schema: string, name: string): string {
+  return `CONCAT(IF(${schema} = '', '', CONCAT(${schema}, '.')), ${name})`
+}
+
+const TABLE = `${qualified('TABLE_SCHEMA', 'TABLE_NAME')} AS TABLE_NAME`
+const INDEX = `IF(INDEX_TYPE = 'PRIMARY_KEY', INDEX_NAME, ${qualified('TABLE_SCHEMA', 'INDEX_NAME')}) AS INDEX_NAME`
+const CONSTRAINT = `${qualified('CONSTRAINT_SCHEMA', 'CONSTRAINT_NAME')} AS CONSTRAINT_NAME`
+
 /**
  * Reads the database's schema from INFORMATION_SCHEMA into snapshot entities
  * (spec: introspection — tables, columns, interleaving via PARENT_TABLE_NAME,
- * indexes, sequences, foreign keys, check constraints). The migrations
- * bookkeeping table is excluded.
+ * indexes, sequences, foreign keys, check constraints). The migrator's own
+ * tables are excluded. Reads the default schema and the named ones in
+ * `schemaFilter`; entities in a named schema are named `schema.name`.
  */
 export async function introspectDatabase(
-  database: KitDriverDatabase
+  database: KitDriverDatabase,
+  schemaFilter: Array<string> = []
 ): Promise<Array<SpannerEntity>> {
+  const schemas = ['', ...new Set(schemaFilter)]
+  const read = (sql: string): Promise<Array<Row>> => query(database, sql, schemas)
   const [
     tables,
     columns,
@@ -55,53 +79,55 @@ export async function introspectDatabase(
     keyUsage,
     referential,
     checks,
-    sequences
+    sequences,
+    namedSchemas
   ] = await Promise.all([
-    query(
-      database,
-      "SELECT TABLE_NAME, PARENT_TABLE_NAME, ON_DELETE_ACTION FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = '' AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME"
+    read(
+      `SELECT ${TABLE}, IF(PARENT_TABLE_NAME IS NULL, NULL, ${qualified('TABLE_SCHEMA', 'PARENT_TABLE_NAME')}) AS PARENT_TABLE_NAME, ON_DELETE_ACTION FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA IN UNNEST(@schemas) AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_SCHEMA, TABLE_NAME`
     ),
-    query(
-      database,
-      "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_DEFAULT, IS_NULLABLE, SPANNER_TYPE, GENERATION_EXPRESSION, IS_STORED, IS_IDENTITY FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = '' ORDER BY TABLE_NAME, ORDINAL_POSITION"
+    read(
+      `SELECT ${TABLE}, COLUMN_NAME, COLUMN_DEFAULT, IS_NULLABLE, SPANNER_TYPE, GENERATION_EXPRESSION, IS_STORED, IS_IDENTITY FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA IN UNNEST(@schemas) ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION`
     ),
-    query(
-      database,
-      "SELECT TABLE_NAME, COLUMN_NAME, OPTION_NAME, OPTION_VALUE FROM INFORMATION_SCHEMA.COLUMN_OPTIONS WHERE TABLE_SCHEMA = ''"
+    read(
+      `SELECT ${TABLE}, COLUMN_NAME, OPTION_NAME, OPTION_VALUE FROM INFORMATION_SCHEMA.COLUMN_OPTIONS WHERE TABLE_SCHEMA IN UNNEST(@schemas)`
     ),
-    query(
-      database,
-      "SELECT TABLE_NAME, INDEX_NAME, INDEX_TYPE, IS_UNIQUE, IS_NULL_FILTERED FROM INFORMATION_SCHEMA.INDEXES WHERE TABLE_SCHEMA = '' AND SPANNER_IS_MANAGED = FALSE"
+    read(
+      `SELECT ${TABLE}, ${INDEX}, INDEX_TYPE, IS_UNIQUE, IS_NULL_FILTERED FROM INFORMATION_SCHEMA.INDEXES WHERE TABLE_SCHEMA IN UNNEST(@schemas) AND SPANNER_IS_MANAGED = FALSE`
     ),
-    query(
-      database,
-      "SELECT TABLE_NAME, INDEX_NAME, COLUMN_NAME, ORDINAL_POSITION, COLUMN_ORDERING FROM INFORMATION_SCHEMA.INDEX_COLUMNS WHERE TABLE_SCHEMA = '' ORDER BY TABLE_NAME, INDEX_NAME, ORDINAL_POSITION"
+    read(
+      `SELECT ${TABLE}, ${INDEX}, COLUMN_NAME, ORDINAL_POSITION, COLUMN_ORDERING FROM INFORMATION_SCHEMA.INDEX_COLUMNS WHERE TABLE_SCHEMA IN UNNEST(@schemas) ORDER BY TABLE_SCHEMA, TABLE_NAME, INDEX_NAME, ORDINAL_POSITION`
     ),
-    query(
-      database,
-      "SELECT CONSTRAINT_NAME, TABLE_NAME, CONSTRAINT_TYPE FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = ''"
+    read(
+      `SELECT ${CONSTRAINT}, ${TABLE}, CONSTRAINT_TYPE FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA IN UNNEST(@schemas)`
     ),
-    query(
-      database,
-      "SELECT CONSTRAINT_NAME, TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, POSITION_IN_UNIQUE_CONSTRAINT FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = '' ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION"
+    // Every schema: a foreign key can reference a table outside the ones read.
+    read(
+      `SELECT ${CONSTRAINT}, ${TABLE}, COLUMN_NAME, ORDINAL_POSITION, POSITION_IN_UNIQUE_CONSTRAINT FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE ORDER BY CONSTRAINT_SCHEMA, CONSTRAINT_NAME, ORDINAL_POSITION`
     ),
-    query(
-      database,
-      "SELECT CONSTRAINT_NAME, UNIQUE_CONSTRAINT_NAME, DELETE_RULE FROM INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ''"
+    read(
+      `SELECT ${CONSTRAINT}, ${qualified('UNIQUE_CONSTRAINT_SCHEMA', 'UNIQUE_CONSTRAINT_NAME')} AS UNIQUE_CONSTRAINT_NAME, DELETE_RULE FROM INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA IN UNNEST(@schemas)`
     ),
-    query(
-      database,
-      "SELECT tc.TABLE_NAME AS TABLE_NAME, cc.CONSTRAINT_NAME AS CONSTRAINT_NAME, cc.CHECK_CLAUSE AS CHECK_CLAUSE FROM INFORMATION_SCHEMA.CHECK_CONSTRAINTS cc JOIN INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME AND tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA WHERE cc.CONSTRAINT_SCHEMA = '' AND cc.CONSTRAINT_NAME NOT LIKE 'CK_IS_NOT_NULL%'"
+    read(
+      `SELECT ${qualified('tc.TABLE_SCHEMA', 'tc.TABLE_NAME')} AS TABLE_NAME, cc.CONSTRAINT_NAME AS CONSTRAINT_NAME, cc.CHECK_CLAUSE AS CHECK_CLAUSE FROM INFORMATION_SCHEMA.CHECK_CONSTRAINTS cc JOIN INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME AND tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA WHERE cc.CONSTRAINT_SCHEMA IN UNNEST(@schemas) AND cc.CONSTRAINT_NAME NOT LIKE 'CK_IS_NOT_NULL%'`
     ),
-    query(database, "SELECT NAME FROM INFORMATION_SCHEMA.SEQUENCES WHERE SCHEMA = ''")
+    read(
+      `SELECT ${qualified('SCHEMA', 'NAME')} AS NAME FROM INFORMATION_SCHEMA.SEQUENCES WHERE SCHEMA IN UNNEST(@schemas)`
+    ),
+    read(
+      `SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME IN UNNEST(@schemas) AND SCHEMA_NAME != '' ORDER BY SCHEMA_NAME`
+    )
   ])
 
   const entities: Array<SpannerEntity> = []
   const tableNames = new Set(
     tables
       .map((row) => text(row, 'TABLE_NAME'))
-      .filter((name) => name !== BOOKKEEPING_TABLE)
+      .filter((name) => !MIGRATOR_TABLES.includes(name))
   )
+
+  for (const row of namedSchemas) {
+    entities.push({ entityType: 'schemas', name: text(row, 'SCHEMA_NAME') })
+  }
 
   for (const row of sequences) {
     entities.push({
@@ -232,7 +258,7 @@ export async function introspectDatabase(
       const entity: ForeignKeyEntity = {
         entityType: 'fks',
         table: tableName,
-        name: constraintName,
+        name: localName(constraintName),
         columns: fkUsage.map((row) => text(row, 'COLUMN_NAME')),
         foreignTable,
         foreignColumns: fkUsage.map((row) => {

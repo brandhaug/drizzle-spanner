@@ -8,23 +8,7 @@ import {
 import { SpannerColumn } from './columns/common.js'
 import { type SpannerQueryWithTypings } from './dialect.js'
 import { SpannerArrayParamEncoder } from './expressions.js'
-
-type CollectBoundValue = (
-  this: SQL,
-  value: unknown,
-  encoder: DriverValueEncoder<unknown, unknown>,
-  ...rest: Array<unknown>
-) => void
-
-/**
- * drizzle-orm's private per-value hook: `collectSQL` calls it on the root SQL
- * with the encoder of every bound parameter right before `escapeParam`. It is
- * not part of the published types; `tests/unit/sql-compiler.test.ts` guards it
- * across drizzle-orm updates.
- */
-const collectBoundValue = (
-  SQL.prototype as unknown as { collectBoundValue?: CollectBoundValue }
-).collectBoundValue
+import { collectBoundValue } from './orm-internal.js'
 
 /** The schema column a parameter binds through, for error hints. */
 function paramColumnName(
@@ -53,7 +37,8 @@ export function compileWithParamMetadata(
   >,
   prepareTyping: (encoder: DriverValueEncoder<unknown, unknown>) => string
 ): SpannerQueryWithTypings {
-  if (typeof collectBoundValue !== 'function') {
+  const bindValue = collectBoundValue
+  if (typeof bindValue !== 'function') {
     throw new TypeError(
       'drizzle-spanner: this drizzle-orm version has no SQL.collectBoundValue; parameter type hints cannot be collected'
     )
@@ -72,7 +57,7 @@ export function compileWithParamMetadata(
     ): void {
       encoders.push(encoder)
       try {
-        collectBoundValue.call(this, value, encoder, ...rest)
+        bindValue.call(this, value, encoder, ...rest)
       } finally {
         encoders.pop()
       }

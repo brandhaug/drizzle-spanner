@@ -5,7 +5,7 @@ name: Nightly real Spanner
 #   GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_SERVICE_ACCOUNT
 # and repository variables:
 #   GCP_PROJECT, SPANNER_INSTANCE
-# The job is skipped silently while those are not configured.
+# Until those are configured the configuration job warns that nothing ran.
 
 on:
   schedule:
@@ -13,9 +13,21 @@ on:
   workflow_dispatch:
 
 jobs:
+  configuration:
+    name: Real Spanner is configured
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - if: vars.GCP_PROJECT == '' || vars.SPANNER_INSTANCE == ''
+        run: |
+          message='No test ran against real Spanner: set the GCP_PROJECT and SPANNER_INSTANCE variables and the GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT secrets.'
+          echo "::warning title=Real Spanner is not configured::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+
   integration-real-spanner:
     runs-on: ubuntu-latest
-    if: vars.GCP_PROJECT != ''
+    if: vars.GCP_PROJECT != '' && vars.SPANNER_INSTANCE != ''
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write

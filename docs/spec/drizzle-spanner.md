@@ -23,12 +23,13 @@ owns every dialect class and extends only exported drizzle-orm base modules.
 
 - **Packages:** `drizzle-spanner` (ORM adapter) and `drizzle-spanner-kit`
   (migration CLI), in one repository.
-- **Peer dependencies:** `"drizzle-orm": ">=1.0.0-rc.6 <1.0.0"`, and
+- **Peer dependencies:** the exact `drizzle-orm` prereleases in
+  `.github/tested-versions.json`, and
   `@google-cloud/spanner` as an **optional** peer — the runtime takes the
   driver's `Database` structurally and never hard-imports the package, so
   `drizzle.mock()` and SQL-generation use need no driver install — with a
-  documented list of tested beta versions and a CI matrix that runs against
-  each new beta. A breaking beta must fail in CI, not in a user application.
+  documented list of tested versions and a CI matrix that runs against
+  each of them. The peer ranges are generated from that list. A breaking beta must fail in CI, not in a user application.
 - **Permitted imports:** only the base subpaths verified in
   `docs/research/drizzle-dialect-internals.md` (`entity`, `table`, `column`,
   `column-builder`, `sql`, `sql/expressions`, `session`, `query-promise`, `runnable-query`,
@@ -47,6 +48,8 @@ owns every dialect class and extends only exported drizzle-orm base modules.
   `drizzle-spanner/internal` for audited non-public surfaces the kit consumes,
   and a future `drizzle-spanner/effect`). Every class carries a
   `static [entityKind]` marker so drizzle's `is()` dispatch works.
+- **Driver internals:** every use of the driver beyond its documented API is in
+  `src/spanner-driver.ts`, and every use of Drizzle's in `src/orm-internal.ts`.
 - **Runtimes:** Node is first-class. Bun is supported and verified by the
   emulator smoke test (gRPC over `node:http2` passed on Bun 1.3.3, see
   [#7](https://github.com/brandhaug/drizzle-spanner/issues/7)). Edge runtimes
@@ -200,7 +203,11 @@ as reference.
   underscore, so drizzle-kit's `__drizzle_migrations` name is not usable;
   resolved with the maintainer on 2026-07-30) with a `STRING(36)` UUID
   primary key and a
-  sha256 hash column — never an auto-increment pattern.
+  sha256 hash column — never an auto-increment pattern. A migration that fails
+  partway resumes at the failed statement, and concurrent runs share one
+  operation ([ADR 0003](../adr/0003-resumable-migrations.md)).
+- **Named schemas:** entities in one are named `schema.name`, next to a
+  `schemas` entity. `pull` and `push` read only the schemas they are given.
 - **Introspection:** `pull` reads `INFORMATION_SCHEMA` (tables, columns,
   interleaving via `PARENT_TABLE_NAME`, indexes, sequences, foreign keys,
   check constraints) and emits schema files in the schema API above.
@@ -253,12 +260,15 @@ single statement, so they carry the code and the raw error only.
   docker-compose setup from
   [#7](https://github.com/brandhaug/drizzle-spanner/issues/7) (branch
   `task/spanner-emulator`) remains the interactive dev loop.
-- **Runtime matrix:** Node (LTS) and Bun run the integration suite.
+- **Runtime matrix:** Node and Bun run the integration suite. The Node run
+  (`tests/node/register.ts`) maps `bun:test` to `node:test` and loads the built
+  packages, on every tested Node and driver version.
 - **Beta matrix:** CI runs the suite against each supported drizzle-orm beta;
   the tested-versions list in the README is generated from this matrix.
 - **Emulator limits** (from `docs/emulator.md` and the research): no IAM, no
   persistence, serialized read-write transactions; anything the emulator
-  cannot execute gets a nightly job against a real Spanner instance.
+  cannot execute gets a nightly job against a real Spanner instance. The job
+  warns when the repository has no instance configured.
 
 ## Post-v1
 

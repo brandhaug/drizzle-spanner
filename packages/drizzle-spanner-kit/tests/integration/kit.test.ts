@@ -67,7 +67,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await harness?.cleanup()
-  await rm(TMP_ROOT, { recursive: true, force: true })
+  await rm(workDir, { recursive: true, force: true })
 })
 
 describe('generate -> migrate', () => {
@@ -170,5 +170,82 @@ describe('push', () => {
     const noop = await push({ schema: [schemaV1], database: config }, { yes: true })
     expect(noop.statements).toEqual([])
     expect(noop.applied).toBe(false)
+  })
+})
+
+const NAMED_SCHEMA = `
+import {
+  check, foreignKey, index, int64, interleaveInParent, primaryKey, sequence, spannerTable, string
+} from 'drizzle-spanner';
+import { sql } from 'drizzle-orm/sql';
+
+export const plainItems = spannerTable('items', { id: int64('id').notNull().primaryKey() });
+export const stock = sequence('inventory.stock');
+export const items = spannerTable(
+  'inventory.items',
+  {
+    id: int64('id').notNull().default(stock.nextValue()).primaryKey(),
+    name: string('name', { length: 'max' }),
+    plainId: int64('plain_id'),
+  },
+  (t) => [
+    index('items_by_name').on(t.name).storing(t.plainId),
+    check('named', sql\`name != ''\`),
+    foreignKey({ name: 'fk_plain', columns: [t.plainId], foreignColumns: [plainItems.id] }),
+  ],
+);
+export const parts = spannerTable(
+  'inventory.parts',
+  { id: int64('id').notNull(), part: int64('part').notNull() },
+  (t) => [
+    primaryKey({ columns: [t.id, t.part] }),
+    interleaveInParent(items, { onDelete: 'cascade' }),
+    foreignKey({ name: 'fk_item', columns: [t.part], foreignColumns: [items.id] }),
+  ],
+);
+`
+
+describe('named schemas', () => {
+  it('generates, migrates, pulls and pushes them without a leftover diff', async () => {
+    const { config } = await harness.createDatabase('kit-named')
+    const out = join(workDir, 'named')
+    const schema = [join(workDir, 'schema-named.ts')]
+    await writeFile(schema[0]!, NAMED_SCHEMA)
+    await generate({ schema, out }, { name: 'init' })
+    await migrate({ out, database: config })
+    const unchanged = await push({ schema, database: config })
+    expect(unchanged.statements).toEqual([])
+
+    const pulledOut = join(workDir, 'named-pulled')
+    const result = await pull({
+      out: pulledOut,
+      database: config,
+      schemaFilter: ['inventory']
+    })
+    expect(result.tables).toBe(3)
+    const again = await generate({ schema: [result.schemaFile], out: pulledOut })
+    expect(again.statements).toEqual([])
+  })
+
+  it('leaves a schema it was not given alone, and drops it when it was', async () => {
+    const { config, database } = await harness.createDatabase('kit-foreign')
+    const [operation] = await database.updateSchema([
+      'CREATE SCHEMA `elsewhere`',
+      'CREATE TABLE `elsewhere`.`kept` (`id` INT64) PRIMARY KEY (`id`)'
+    ])
+    await operation.promise()
+    const schema = [join(workDir, 'schema-foreign.ts')]
+    await writeFile(schema[0]!, 'export {}')
+
+    const unlisted = await push({ schema, database: config })
+    expect(unlisted.statements).toEqual([])
+    const listed = { schema, database: config, schemaFilter: ['elsewhere'] }
+    const plan = await push(listed, { yes: true })
+    expect(plan.statements).toEqual([
+      'DROP TABLE `elsewhere`.`kept`',
+      'DROP SCHEMA `elsewhere`'
+    ])
+    const after = await push(listed)
+    expect(after.statements).toEqual([])
   })
 })

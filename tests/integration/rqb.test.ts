@@ -10,6 +10,7 @@ import {
 } from '../../src/index.js'
 import { type EmulatorHarness } from './harness.js'
 import { startEmulator } from './harness.js'
+import { rejectionOf } from '../rejection.js'
 
 // Spanner interleaving requires the child key columns to carry the parent
 // key's names, so the parent key is singer_id everywhere.
@@ -201,5 +202,30 @@ describe('relational queries on the interleaved singers/albums pair', () => {
       { readOnly: true }
     )
     expect(result).toHaveLength(2)
+  })
+
+  it('reads at a staleness bound, and can be cancelled', async () => {
+    const read = () => db.query.singers.findMany({ with: { albums: true } })
+    const current = await read()
+    expect(await read().withStaleness({ strong: true })).toEqual(current)
+    expect(
+      await read()
+        .withRequestOptions({ requestTag: 'rqb', priority: 'low' })
+        .withSignal(new AbortController().signal)
+    ).toEqual(current)
+    const reason = new Error('client left')
+    const cancelled = read().withSignal(AbortSignal.abort(reason))
+    expect(await rejectionOf(cancelled)).toBe(reason)
+  })
+
+  it('takes request options but no signal or staleness inside a transaction', async () => {
+    await db.transaction(async (tx) => {
+      const read = tx.query.singers.findMany().withRequestOptions({ requestTag: 'tx' })
+      expect(await read).toHaveLength(2)
+      // @ts-expect-error the driver may retry the whole callback
+      void read.withSignal
+      // @ts-expect-error a single-use bound cannot run on an open transaction
+      void read.withStaleness
+    })
   })
 })

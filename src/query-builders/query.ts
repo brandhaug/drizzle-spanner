@@ -1,6 +1,5 @@
 import { Column } from 'drizzle-orm/column'
 import { entityKind, is } from 'drizzle-orm/entity'
-import { QueryPromise } from 'drizzle-orm/query-promise'
 import {
   type AnyRelations,
   type BuildQueryResult,
@@ -10,14 +9,22 @@ import {
   type TablesRelationalConfig
 } from 'drizzle-orm/relations'
 import { mapRelationalRow } from 'drizzle-orm/relations'
-import { type Query, type SQL, type SQLWrapper } from 'drizzle-orm/sql'
+import { type Query, type SQL } from 'drizzle-orm/sql'
 import { type KnownKeysOnly } from 'drizzle-orm/utils'
 import {
   type SpannerDialect,
   type SpannerRelationalQueryConfigEntry
 } from '../dialect.js'
-import { type SpannerSession } from '../session.js'
+import {
+  type SpannerPreparedQuery,
+  type SpannerQueryMetadata,
+  type SpannerRequestOptions,
+  type SpannerSession
+} from '../session.js'
+import { type SpannerStaleness } from '../staleness.js'
+import { toTimestampBounds } from '../staleness.js'
 import { type SpannerTable } from '../table.js'
+import { SpannerStatement } from './query-base.js'
 
 /**
  * The driver's number wrappers (`Int`, `Float`, `Float32`, `Numeric`).
@@ -115,24 +122,56 @@ export class SpannerRelationalQueryBuilder<
   }
 }
 
-export class SpannerRelationalQuery<TResult>
-  extends QueryPromise<TResult>
-  implements SQLWrapper
-{
-  static override readonly [entityKind]: string = 'SpannerRelationalQuery'
+/**
+ * A relational query inside a transaction: no `withSignal` or `withStaleness`,
+ * for the reasons `SpannerTransactionSelect` gives.
+ */
+export interface SpannerTransactionRelationalQuery<TResult> extends Promise<TResult> {
+  withRequestOptions(options: SpannerRequestOptions): this
+  toSQL(): Query
+  execute(): Promise<TResult>
+}
 
-  declare readonly _: { readonly dialect: 'spanner'; readonly result: TResult }
+/** `tx.query.<table>`. */
+export interface SpannerTransactionRelationalQueryBuilder<
+  TSchema extends TablesRelationalConfig,
+  TFields extends TableRelationalConfig
+> {
+  findMany<TConfig extends DBQueryConfig<'many', TSchema, TFields>>(
+    config?: KnownKeysOnly<TConfig, DBQueryConfig<'many', TSchema, TFields>>
+  ): SpannerTransactionRelationalQuery<
+    Array<BuildQueryResult<TSchema, TFields, TConfig>>
+  >
+  findFirst<TConfig extends DBQueryConfig<'one', TSchema, TFields>>(
+    config?: KnownKeysOnly<TConfig, DBQueryConfig<'one', TSchema, TFields>>
+  ): SpannerTransactionRelationalQuery<
+    BuildQueryResult<TSchema, TFields, TConfig> | undefined
+  >
+}
+
+export class SpannerRelationalQuery<TResult> extends SpannerStatement<TResult> {
+  static override readonly [entityKind]: string = 'SpannerRelationalQuery'
 
   constructor(
     private readonly schema: AnyRelations,
     private readonly table: SpannerTable,
     private readonly tableConfig: TableRelationalConfig,
-    private readonly dialect: SpannerDialect,
-    private readonly session: SpannerSession,
+    dialect: SpannerDialect,
+    session: SpannerSession,
     private readonly config: SpannerRelationalQueryConfigEntry,
     private readonly mode: 'many' | 'first'
   ) {
-    super()
+    super(session, dialect, 'select')
+  }
+
+  /** Cancels the read when the signal aborts; the query rejects with the signal's reason. */
+  withSignal(signal: AbortSignal): this {
+    return this.setRequestState({ signal })
+  }
+
+  /** Turns the query into a single-use bounded read at the given staleness. */
+  withStaleness(staleness: SpannerStaleness): this {
+    return this.setRequestState({ staleness: toTimestampBounds(staleness) })
   }
 
   private buildQuery(): BuildRelationalQueryResult {
@@ -150,15 +189,14 @@ export class SpannerRelationalQuery<TResult>
     return this.buildQuery().sql
   }
 
-  toSQL(): Query {
-    const { sql, params } = this.dialect.sqlToQuery(this.getSQL())
-    return { sql, params }
-  }
-
-  override execute(): Promise<TResult> {
+  protected prepareOn(
+    session: SpannerSession,
+    metadata: SpannerQueryMetadata
+  ): SpannerPreparedQuery<TResult> {
     const query = this.buildQuery()
-    return this.session
-      .prepareRelationalQuery<TResult>(this.dialect.sqlToQuery(query.sql), (rows) => {
+    return session.prepareRelationalQuery<TResult>(
+      this.dialect.sqlToQuery(query.sql),
+      (rows) => {
         // Unwrap to-one ARRAY(...) values to single structs before mapping.
         for (const row of rows) {
           normalizeRelationalRow(row, query.selection)
@@ -167,7 +205,8 @@ export class SpannerRelationalQuery<TResult>
         return (
           this.mode === 'first' ? (mapped as Array<Record<string, unknown>>)[0] : mapped
         ) as TResult
-      })
-      .execute()
+      },
+      metadata
+    )
   }
 }

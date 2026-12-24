@@ -32,20 +32,14 @@ export * from './foreign-keys.js'
 export { SpannerDatabase, SpannerDatabaseCore, SpannerTransaction } from './db.js'
 export type {
   SpannerDatabaseOptions,
-  SpannerDriverDatabase,
-  SpannerDriverRowStream,
-  SpannerDriverRunTransactionOptions,
-  SpannerDriverSession,
-  SpannerDriverSessionFactory,
-  SpannerDriverSnapshot,
-  SpannerDriverTransaction,
   SpannerMutationTransaction,
   SpannerMutationTransactionOptions,
   SpannerReadOnlyTransaction,
   SpannerReadOnlyTransactionOptions,
   SpannerReadWriteTransaction,
   SpannerRelationalQueries,
-  SpannerTransactionOptions
+  SpannerTransactionOptions,
+  SpannerTransactionRelationalQueries
 } from './db.js'
 export * from './dialect.js'
 export { inUnnest, search } from './expressions.js'
@@ -70,7 +64,8 @@ export * from './query-builders/insert.js'
 export {
   SpannerDmlBase,
   SpannerFilteredDmlBase,
-  SpannerQueryBase
+  SpannerQueryBase,
+  SpannerStatement
 } from './query-builders/query-base.js'
 export type { SpannerDmlConfig } from './query-builders/query-base.js'
 export * from './query-builders/query.js'
@@ -88,6 +83,15 @@ export type {
   SpannerSessionOptions,
   SpannerSqlRequest
 } from './session.js'
+export type {
+  SpannerDriverDatabase,
+  SpannerDriverRowStream,
+  SpannerDriverRunTransactionOptions,
+  SpannerDriverSession,
+  SpannerDriverSessionFactory,
+  SpannerDriverSnapshot,
+  SpannerDriverTransaction
+} from './spanner-driver.js'
 export type {
   SpannerMultiUseStaleness,
   SpannerProtoTimestamp,

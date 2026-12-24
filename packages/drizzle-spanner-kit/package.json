@@ -46,9 +46,9 @@
     "drizzle-spanner": "file:../.."
   },
   "peerDependencies": {
-    "@google-cloud/spanner": ">=7.0.0",
-    "drizzle-orm": ">=1.0.0-rc.6 <1.0.0",
-    "drizzle-spanner": ">=0.1.0"
+    "@google-cloud/spanner": ">=8.6.0 <10.0.0",
+    "drizzle-orm": "1.0.0-rc.6",
+    "drizzle-spanner": "0.4.0"
   },
   "peerDependenciesMeta": {
     "@google-cloud/spanner": {

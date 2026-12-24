@@ -189,6 +189,12 @@ export class SpannerPreparedQuery<T = unknown> implements PreparedQuery {
           'withSignal cancels reads; DML could commit after the abort, so it takes no signal'
       })
     }
+    if (isDml && this.queryMetadata?.staleness) {
+      throw new SpannerInvalidArgumentError({
+        message:
+          'withStaleness bounds a read; DML always runs at the current timestamp, so it takes no staleness'
+      })
+    }
     signal?.throwIfAborted()
     try {
       rawRows = await this.runner.run(request, isDml, {
@@ -260,7 +266,8 @@ export class SpannerSession {
   /** Prepares a relational query whose rows decode as whole objects (nested STRUCTs). */
   prepareRelationalQuery<T = unknown>(
     query: SpannerQueryWithTypings,
-    mapper: (rows: Array<Record<string, unknown>>) => T
+    mapper: (rows: Array<Record<string, unknown>>) => T,
+    queryMetadata?: SpannerQueryMetadata
   ): SpannerPreparedQuery<T> {
     return new SpannerPreparedQuery(
       this.runner,
@@ -268,7 +275,7 @@ export class SpannerSession {
       this.logger,
       undefined,
       undefined,
-      { type: 'select' },
+      { ...queryMetadata, type: 'select' },
       mapper
     )
   }

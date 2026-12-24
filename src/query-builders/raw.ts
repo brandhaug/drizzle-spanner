@@ -1,12 +1,19 @@
 import { entityKind } from 'drizzle-orm/entity'
-import { QueryPromise } from 'drizzle-orm/query-promise'
-import { type Query, type SQL, type SQLWrapper } from 'drizzle-orm/sql'
+import { type Query, type SQL } from 'drizzle-orm/sql'
 import { type SpannerDialect } from '../dialect.js'
-import { type SpannerRequestOptions, type SpannerSession } from '../session.js'
+import {
+  type SpannerPreparedQuery,
+  type SpannerQueryMetadata,
+  type SpannerRequestOptions,
+  type SpannerSession
+} from '../session.js'
+import { type SpannerStaleness } from '../staleness.js'
+import { toTimestampBounds } from '../staleness.js'
+import { SpannerStatement } from './query-base.js'
 
 /**
- * Raw SQL inside a transaction. It has no `withSignal`: the driver may retry the
- * whole callback, so a transaction is cancelled as a whole.
+ * Raw SQL inside a transaction. It has no `withSignal` or `withStaleness`: the
+ * driver may retry the whole callback, and the transaction sets the timestamp.
  */
 export interface SpannerTransactionRaw<TResult> extends Promise<TResult> {
   withRequestOptions(options: SpannerRequestOptions): this
@@ -19,24 +26,15 @@ export interface SpannerTransactionRaw<TResult> extends Promise<TResult> {
  * `toJSON()` objects. On the database a raw INSERT, UPDATE or DELETE runs in
  * its own read-write transaction, like the DML builders.
  */
-export class SpannerRaw<TResult> extends QueryPromise<TResult> implements SQLWrapper {
+export class SpannerRaw<TResult> extends SpannerStatement<TResult> {
   static override readonly [entityKind]: string = 'SpannerRaw'
-
-  private requestOptions: SpannerRequestOptions | undefined
-  private signal: AbortSignal | undefined
 
   constructor(
     private readonly query: SQL,
-    private readonly session: SpannerSession,
-    private readonly dialect: SpannerDialect
+    session: SpannerSession,
+    dialect: SpannerDialect
   ) {
-    super()
-  }
-
-  /** Spanner's request tag, which names the statement in query statistics, and its CPU priority. */
-  withRequestOptions(options: SpannerRequestOptions): this {
-    this.requestOptions = options
-    return this
+    super(session, dialect, undefined)
   }
 
   /**
@@ -44,8 +42,12 @@ export class SpannerRaw<TResult> extends QueryPromise<TResult> implements SQLWra
    * reason. Raw DML refuses a signal, because it could commit after the abort.
    */
   withSignal(signal: AbortSignal): this {
-    this.signal = signal
-    return this
+    return this.setRequestState({ signal })
+  }
+
+  /** Runs a raw read as a single-use bounded read. Raw DML refuses a staleness. */
+  withStaleness(staleness: SpannerStaleness): this {
+    return this.setRequestState({ staleness: toTimestampBounds(staleness) })
   }
 
   /** @internal */
@@ -53,15 +55,15 @@ export class SpannerRaw<TResult> extends QueryPromise<TResult> implements SQLWra
     return this.query
   }
 
-  toSQL(): Query {
-    const { sql, params } = this.dialect.sqlToQuery(this.query)
-    return { sql, params }
-  }
-
-  override execute(): Promise<TResult> {
-    return this.session.execute<TResult>(this.query, {
-      requestOptions: this.requestOptions,
-      signal: this.signal
-    })
+  protected prepareOn(
+    session: SpannerSession,
+    metadata: SpannerQueryMetadata
+  ): SpannerPreparedQuery<TResult> {
+    return session.prepareQuery<TResult>(
+      this.dialect.sqlToQuery(this.query),
+      undefined,
+      undefined,
+      metadata
+    )
   }
 }

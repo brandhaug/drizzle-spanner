@@ -16,6 +16,12 @@ export interface KeyPart {
   order: 'asc' | 'desc'
 }
 
+/** A named schema. Tables, indexes and sequences in it carry its name: `schema.name`. */
+export interface SchemaEntity {
+  entityType: 'schemas'
+  name: string
+}
+
 export interface TableEntity {
   entityType: 'tables'
   name: string
@@ -82,6 +88,7 @@ export interface SequenceEntity {
 }
 
 export type SpannerEntity =
+  | SchemaEntity
   | TableEntity
   | ColumnEntity
   | PrimaryKeyEntity

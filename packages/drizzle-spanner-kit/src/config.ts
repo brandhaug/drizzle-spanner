@@ -17,6 +17,11 @@ export interface SpannerKitConfig {
   schema: string | Array<string>
   /** Migrations folder; defaults to `./drizzle`. */
   out?: string
+  /**
+   * Named schemas `pull` reads and `push` compares besides the default schema.
+   * `push` also compares every schema the schema module puts a table in.
+   */
+  schemaFilter?: Array<string>
   /** Required by `migrate`, `pull` and `push`; `generate` runs without it. */
   database?: SpannerKitDatabaseConfig
 }
@@ -25,6 +30,7 @@ export interface SpannerKitConfig {
 export interface ResolvedSpannerKitConfig {
   schema: Array<string>
   out: string
+  schemaFilter?: Array<string>
   database?: SpannerKitDatabaseConfig
 }
 
@@ -46,6 +52,23 @@ function validateDatabase(database: unknown): SpannerKitDatabaseConfig | undefin
     }
   }
   return candidate as SpannerKitDatabaseConfig
+}
+
+function validateSchemaFilter(schemaFilter: unknown): Array<string> | undefined {
+  if (schemaFilter === undefined) {
+    return undefined
+  }
+  if (
+    !Array.isArray(schemaFilter) ||
+    !schemaFilter.every(
+      (name) => typeof name === 'string' && /^[A-Za-z]\w*$/.test(name)
+    )
+  ) {
+    throw new Error(
+      'drizzle-spanner-kit config: schemaFilter must be an array of Spanner schema names'
+    )
+  }
+  return schemaFilter as Array<string>
 }
 
 /**
@@ -85,6 +108,7 @@ export async function loadConfig(
   return {
     schema: schemaInput.map((path) => resolve(baseDir, path)),
     out: resolve(baseDir, config.out ?? './drizzle'),
+    schemaFilter: validateSchemaFilter(config.schemaFilter),
     database: validateDatabase(config.database)
   }
 }

@@ -2,6 +2,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'bun:test'
+import { rejectionOf } from '../../../../tests/rejection.js'
 import { loadConfig } from '../../src/index.js'
 
 async function writeConfig(contents: string): Promise<string> {
@@ -59,5 +60,20 @@ describe('loadConfig', () => {
     await expect(loadConfig('/nonexistent/drizzle-spanner.config.ts')).rejects.toThrow(
       /config/i
     )
+  })
+})
+
+describe('schemaFilter', () => {
+  it('passes schema names through and rejects anything else', async () => {
+    const valid = await writeConfig(
+      "export default { schema: './a.ts', schemaFilter: ['inventory'] }"
+    )
+    const config = await loadConfig(valid)
+    expect(config.schemaFilter).toEqual(['inventory'])
+    const invalid = await writeConfig(
+      "export default { schema: './a.ts', schemaFilter: ['a.b'] }"
+    )
+    const error = await rejectionOf(loadConfig(invalid))
+    expect(String(error)).toContain('schemaFilter')
   })
 })

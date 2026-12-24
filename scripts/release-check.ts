@@ -7,6 +7,8 @@ import { join } from 'node:path'
 export interface ReleasePackage {
   name: string
   version: string
+  /** The drizzle-spanner version the kit accepts; it must be the one released with it. */
+  adapterPeer?: string
   changelog: string
 }
 
@@ -23,7 +25,14 @@ export function findReleaseIssues(
   for (const pkg of packages) {
     if (pkg.version !== version) {
       issues.push(`${pkg.name} is at ${pkg.version} but the tag says ${version}`)
-    } else if (
+    }
+    if (pkg.adapterPeer !== undefined && pkg.adapterPeer !== version) {
+      issues.push(
+        `${pkg.name} accepts drizzle-spanner ${pkg.adapterPeer} but the tag says ${version}`
+      )
+    }
+    if (
+      pkg.version === version &&
       !pkg.changelog
         .split('\n')
         .some(
@@ -43,10 +52,12 @@ function loadPackage(dir: string): ReleasePackage {
   const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
     name: string
     version: string
+    peerDependencies?: Record<string, string>
   }
   return {
     name: manifest.name,
     version: manifest.version,
+    adapterPeer: manifest.peerDependencies?.['drizzle-spanner'],
     changelog: readFileSync(join(import.meta.dirname, '..', 'CHANGELOG.md'), 'utf8')
   }
 }

@@ -7,18 +7,24 @@ on:
 
 jobs:
   # .github/tested-versions.json is the single source of truth for the
-  # runtime and drizzle-orm matrices; the README table is generated from the
+  # runtime, driver and drizzle-orm matrices; the README table is generated from the
   # same file (scripts/sync-tested-versions.ts, checked in the check job).
   versions:
     name: Read tested versions
     runs-on: ubuntu-latest
     outputs:
       drizzle-orm: ${{ steps.read.outputs.drizzle-orm }}
+      driver: ${{ steps.read.outputs.driver }}
+      node: ${{ steps.read.outputs.node }}
     steps:
       - uses: actions/checkout@v4
       - id: read
         run: |
-          echo "drizzle-orm=$(jq -c '."drizzle-orm"' .github/tested-versions.json)" >> "$GITHUB_OUTPUT"
+          {
+            echo "drizzle-orm=$(jq -c '."drizzle-orm"' .github/tested-versions.json)"
+            echo "driver=$(jq -c '."@google-cloud/spanner"' .github/tested-versions.json)"
+            echo "node=$(jq -c '.node' .github/tested-versions.json)"
+          } >> "$GITHUB_OUTPUT"
 
   check:
     name: Lint, typecheck, unit tests, build
@@ -36,7 +42,7 @@ jobs:
       # Refresh the file: snapshot of drizzle-spanner now that dist/ exists.
       - run: bun install
       - run: bun run --cwd packages/drizzle-spanner-kit build
-      - name: README tested-versions table is in sync
+      - name: README table and peer ranges match the tested versions
         run: bun scripts/sync-tested-versions.ts --check
 
   package-hygiene:
@@ -64,8 +70,8 @@ jobs:
         working-directory: packages/drizzle-spanner-kit
 
   # Every supported drizzle-orm beta crossed with the shared emulator: a
-  # breaking beta must fail here, not in a user application. The suite itself
-  # always runs under Bun (`bun test`); the matrix varies drizzle-orm.
+  # breaking beta must fail here, not in a user application. This job runs the
+  # suite under Bun; integration-node runs it on Node.
   integration-drizzle-orm:
     name: Integration (drizzle-orm ${{ matrix.drizzle-orm }})
     needs: versions
@@ -94,6 +100,41 @@ jobs:
             gcr.io/cloud-spanner-emulator/emulator:latest
           until docker logs spanner-emulator 2>&1 | grep -qi 'gRPC server listening'; do sleep 1; done
       - run: bun run test:integration
+        env:
+          SPANNER_EMULATOR_HOST: localhost:9010
+
+  # The integration suite on Node, against the built packages, on every tested
+  # Node and driver version (tests/node/register.ts).
+  integration-node:
+    name: Integration (Node ${{ matrix.node }}, driver ${{ matrix.driver }})
+    needs: versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ${{ fromJSON(needs.versions.outputs.node) }}
+        driver: ${{ fromJSON(needs.versions.outputs.driver) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun add -d @google-cloud/spanner@${{ matrix.driver }}
+      - run: bun run build
+      # Refresh the file: snapshot of drizzle-spanner now that dist/ exists.
+      - run: bun install
+      - run: bun run --cwd packages/drizzle-spanner-kit build
+      - name: Start Spanner emulator
+        run: |
+          docker run -d --name spanner-emulator -p 9010:9010 \
+            gcr.io/cloud-spanner-emulator/emulator:latest
+          until docker logs spanner-emulator 2>&1 | grep -qi 'gRPC server listening'; do sleep 1; done
+      - run: npm run test:integration:node
         env:
           SPANNER_EMULATOR_HOST: localhost:9010
 
@@ -158,6 +199,7 @@ jobs:
       - check
       - package-hygiene
       - integration-drizzle-orm
+      - integration-node
       - examples
       - integration-bun
     runs-on: ubuntu-latest

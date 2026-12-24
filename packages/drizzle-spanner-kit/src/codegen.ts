@@ -9,6 +9,7 @@ import {
   type TableEntity
 } from './snapshot.js'
 import { bucketEntities, groupByTable } from './entities.js'
+import { localName } from './names.js'
 
 /** Extra-config callbacks run during table construction, so every reference must exist. */
 function orderSchemaTables(
@@ -50,8 +51,24 @@ function orderSchemaTables(
 
 /** `full_name` -> `fullName`; leading digits get a `t` prefix. */
 function camelCase(name: string): string {
-  const camel = name.replaceAll(/[_-]+(\w)/g, (_, char: string) => char.toUpperCase())
+  const camel = name.replaceAll(/[_.-]+(\w)/g, (_, char: string) => char.toUpperCase())
   return /^\d/.test(camel) ? `t${camel}` : camel
+}
+
+/** An export name per table and sequence; `a.b` and `a_b` would otherwise share one. */
+function exportNames(names: Array<string>): Map<string, string> {
+  const byName = new Map<string, string>()
+  const taken = new Set<string>()
+  for (const name of names) {
+    const base = camelCase(name)
+    let variable = base
+    for (let suffix = 2; taken.has(variable); suffix++) {
+      variable = `${base}${suffix}`
+    }
+    taken.add(variable)
+    byName.set(name, variable)
+  }
+  return byName
 }
 
 /** The schema property key of a column, per table: `(table, column) => key`. */
@@ -218,7 +235,7 @@ function renderExtraConfig(
   }
   for (const index of indexes) {
     imports.add(index.unique ? 'uniqueIndex' : 'index')
-    let line = `${index.unique ? 'uniqueIndex' : 'index'}(${JSON.stringify(index.name)}).on(${index.columns
+    let line = `${index.unique ? 'uniqueIndex' : 'index'}(${JSON.stringify(localName(index.name))}).on(${index.columns
       .map(keyPart)
       .join(', ')})`
     if (index.nullFiltered) {
@@ -270,8 +287,9 @@ export function renderSchemaModule(entities: Array<SpannerEntity>): string {
   const checksByTable = groupByTable(buckets.checks)
 
   const keyOf = columnKeys(columnsByTable)
+  const variables = exportNames([...sequences, ...tables].map(({ name }) => name))
   const tableVariables = new Map(
-    tables.map((table) => [table.name, camelCase(table.name)])
+    tables.map((table) => [table.name, variables.get(table.name)!])
   )
 
   // Parents (interleave and FK targets) must be declared before their
@@ -285,7 +303,7 @@ export function renderSchemaModule(entities: Array<SpannerEntity>): string {
   for (const sequence of sequences) {
     imports.add('sequence')
     declarations.push(
-      `export const ${camelCase(sequence.name)} = sequence(${JSON.stringify(sequence.name)});`
+      `export const ${variables.get(sequence.name)!} = sequence(${JSON.stringify(sequence.name)});`
     )
   }
 

@@ -91,6 +91,7 @@ const PUBLIC_EXPORTS = [
   'SpannerSequence',
   'SpannerSession',
   'SpannerSetOperation',
+  'SpannerStatement',
   'SpannerString',
   'SpannerStringBuilder',
   'SpannerTable',

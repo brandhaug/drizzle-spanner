@@ -6,17 +6,20 @@ import {
   alterColumnTypeSql,
   checkConstraintSql,
   createIndexSql,
+  createSchemaSql,
   createSequenceSql,
   createTableSql,
   dropColumnSql,
   dropConstraintSql,
   dropIndexSql,
+  dropSchemaSql,
   dropSequenceSql,
   dropTableSql,
   foreignKeyConstraintSql,
   renameTableSql
 } from './ddl.js'
 import { bucketEntities, orderTablesParentsFirst } from './entities.js'
+import { schemaOf } from './names.js'
 import { validateSchemaEntities } from './schema-validation.js'
 import {
   type CheckEntity,
@@ -37,6 +40,7 @@ export interface DiffDiagnostic {
     | 'column-type-change'
     | 'generated-column-change'
     | 'column-rename'
+    | 'table-rename'
     | 'ambiguous-rename'
   table: string
   column?: string
@@ -102,6 +106,7 @@ export interface DiffResult {
 }
 
 interface EntityIndex {
+  schemas: Set<string>
   tables: Map<string, TableEntity>
   columns: Map<string, Map<string, ColumnEntity>>
   pks: Map<string, PrimaryKeyEntity>
@@ -113,6 +118,7 @@ interface EntityIndex {
 
 function indexEntities(ddl: Array<SpannerEntity>): EntityIndex {
   const index: EntityIndex = {
+    schemas: new Set(),
     tables: new Map(),
     columns: new Map(),
     pks: new Map(),
@@ -122,6 +128,9 @@ function indexEntities(ddl: Array<SpannerEntity>): EntityIndex {
     sequences: new Map()
   }
   const buckets = bucketEntities(ddl)
+  for (const schema of buckets.schemas) {
+    index.schemas.add(schema.name)
+  }
   for (const table of buckets.tables) {
     index.tables.set(table.name, table)
     index.columns.set(table.name, index.columns.get(table.name) ?? new Map())
@@ -135,7 +144,7 @@ function indexEntities(ddl: Array<SpannerEntity>): EntityIndex {
   for (const pk of buckets.pks) {
     index.pks.set(pk.table, pk)
   }
-  // Spanner index names are database-global.
+  // Spanner index names are global within a schema, and carry it here.
   for (const dbIndex of buckets.indexes) {
     index.indexes.set(dbIndex.name, dbIndex)
   }
@@ -235,6 +244,8 @@ interface StatementBuckets {
   dropColumns: Array<string>
   dropTables: Array<string>
   dropSequences: Array<string>
+  dropSchemas: Array<string>
+  createSchemas: Array<string>
   createSequences: Array<string>
   createTables: Array<string>
   addColumns: Array<string>
@@ -251,6 +262,8 @@ function flattenBuckets(buckets: StatementBuckets): Array<string> {
     ...buckets.dropColumns,
     ...buckets.dropTables,
     ...buckets.dropSequences,
+    ...buckets.dropSchemas,
+    ...buckets.createSchemas,
     ...buckets.createSequences,
     ...buckets.createTables,
     ...buckets.addColumns,
@@ -292,6 +305,8 @@ export async function diffSnapshots(
     dropColumns: [],
     dropTables: [],
     dropSequences: [],
+    dropSchemas: [],
+    createSchemas: [],
     createSequences: [],
     createTables: [],
     addColumns: [],
@@ -345,10 +360,29 @@ export async function diffSnapshots(
           `drizzle-spanner-kit: rename target "${chosen}" is not a created table (candidates: ${createdTableNames.join(', ')})`
         )
       }
+      if (schemaOf(dropped) !== undefined || schemaOf(chosen) !== undefined) {
+        diagnostics.push({
+          kind: 'table-rename',
+          table: dropped,
+          message: `Table "${dropped}" was renamed to "${chosen}", but Spanner cannot rename a table in a named schema or move one between schemas. ${MANUAL_TABLE_PATH}`
+        })
+      }
       buckets.renames.push(renameTableSql(dropped, chosen))
       renamesJournal.push({ from: dropped, to: chosen })
       renameTableInIndex(prev, dropped, chosen)
       createdTableNames = createdTableNames.filter((name) => name !== chosen)
+    }
+  }
+
+  // A schema is created before what goes in it and dropped once it is empty.
+  for (const name of prev.schemas) {
+    if (!cur.schemas.has(name)) {
+      buckets.dropSchemas.push(dropSchemaSql(name))
+    }
+  }
+  for (const name of cur.schemas) {
+    if (!prev.schemas.has(name)) {
+      buckets.createSchemas.push(createSchemaSql(name))
     }
   }
 

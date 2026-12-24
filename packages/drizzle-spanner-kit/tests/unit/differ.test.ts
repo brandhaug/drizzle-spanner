@@ -550,3 +550,61 @@ describe('diffSnapshots: foreign-key dependencies', () => {
     expect(statements[2]).toStartWith('ALTER TABLE `source` ADD CONSTRAINT')
   })
 })
+
+describe('diffSnapshots: named schemas', () => {
+  const stock = sequence('inventory.stock')
+  const items = spannerTable(
+    'inventory.items',
+    {
+      id: int64('id').primaryKey().default(stock.nextValue()),
+      name: string('name', { length: 10 })
+    },
+    (t) => [index('items_by_name').on(t.name)]
+  )
+  const schema = { stock, items }
+  const create = [
+    'CREATE SCHEMA `inventory`',
+    "CREATE SEQUENCE `inventory`.`stock` OPTIONS (sequence_kind = 'bit_reversed_positive')",
+    'CREATE TABLE `inventory`.`items` (\n' +
+      '  `id` INT64 NOT NULL DEFAULT (GET_NEXT_SEQUENCE_VALUE(SEQUENCE `inventory`.`stock`)),\n' +
+      '  `name` STRING(10)\n' +
+      ') PRIMARY KEY (`id`)',
+    'CREATE INDEX `inventory`.`items_by_name` ON `inventory`.`items` (`name`)'
+  ]
+
+  it('creates the schema first and drops it last', async () => {
+    const created = await diffSnapshots([], ddlOf(schema))
+    expect(created.statements).toEqual(create)
+    const dropped = await diffSnapshots(ddlOf(schema), [], { acceptDrops: true })
+    expect(dropped.statements).toEqual([
+      'DROP INDEX `inventory`.`items_by_name`',
+      'DROP TABLE `inventory`.`items`',
+      'DROP SEQUENCE `inventory`.`stock`',
+      'DROP SCHEMA `inventory`'
+    ])
+  })
+
+  it('keeps a table apart from one of the same name in the default schema', async () => {
+    const plain = spannerTable('items', { id: int64('id').primaryKey() })
+    const { statements } = await diffSnapshots(
+      ddlOf({ plain }),
+      ddlOf({ plain, ...schema })
+    )
+    expect(statements).toEqual(create)
+  })
+
+  it('refuses a table rename that involves a named schema', async () => {
+    const moved = spannerTable('items', {
+      id: int64('id').primaryKey(),
+      name: string('name', { length: 10 })
+    })
+    await rejectsMatching(
+      diffSnapshots(ddlOf(schema), ddlOf({ moved }), {
+        resolveRename: async () => 'items'
+      }),
+      (error) =>
+        error instanceof DiffRefusedError &&
+        error.diagnostics.some(({ kind }) => kind === 'table-rename')
+    )
+  })
+})
