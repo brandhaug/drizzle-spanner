@@ -4,6 +4,22 @@ All notable changes to `drizzle-spanner` are recorded here. Both packages in
 this repository version and release in lockstep from a single `v<version>`
 tag; see [RELEASING.md](RELEASING.md).
 
+## [0.5.0](https://github.com/brandhaug/drizzle-spanner/compare/v0.4.0...v0.5.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* resume partial migrations and support named schemas in the kit ([#157](https://github.com/brandhaug/drizzle-spanner/issues/157))
+
+### Features
+
+* resume partial migrations and support named schemas in the kit ([#157](https://github.com/brandhaug/drizzle-spanner/issues/157)) ([d9f82d4](https://github.com/brandhaug/drizzle-spanner/commit/d9f82d4cb93344999fd77165349ce8875f84f822)), closes [#18](https://github.com/brandhaug/drizzle-spanner/issues/18)
+
+
+### Miscellaneous
+
+* **deps:** bump typescript from 7.0.2 to 7.1.2 ([#155](https://github.com/brandhaug/drizzle-spanner/issues/155)) ([d9a17be](https://github.com/brandhaug/drizzle-spanner/commit/d9a17be8175c855beef376862314d674b99d20ec))
+
 ## [0.4.0](https://github.com/brandhaug/drizzle-spanner/compare/v0.3.3...v0.4.0) (2026-12-19)
 
 
