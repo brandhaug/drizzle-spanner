@@ -111,7 +111,7 @@
     "drizzle-orm": "1.0.0-rc.6",
     "expect": "30.5.2",
     "jest-mock": "30.5.2",
-    "lint-staged": "17.7.0",
+    "lint-staged": "17.7.1",
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
     "oxlint-tsgolint": "7.0.2008",
