@@ -4,6 +4,14 @@ All notable changes to `drizzle-spanner` are recorded here. Both packages in
 this repository version and release in lockstep from a single `v<version>`
 tag; see [RELEASING.md](RELEASING.md).
 
+## [0.5.1](https://github.com/brandhaug/drizzle-spanner/compare/v0.5.0...v0.5.1) (2026-12-30)
+
+
+### Miscellaneous
+
+* **deps:** bump lint-staged from 17.7.0 to 17.7.1 ([#158](https://github.com/brandhaug/drizzle-spanner/issues/158)) ([80d0571](https://github.com/brandhaug/drizzle-spanner/commit/80d0571e2b0b6c81fcb38e0529dcf1251cc9af2b))
+* **deps:** bump testcontainers from 12.2.3 to 12.2.4 ([#160](https://github.com/brandhaug/drizzle-spanner/issues/160)) ([73026bb](https://github.com/brandhaug/drizzle-spanner/commit/73026bbdd67923fa8e830ec5e8f83ab28385644a))
+
 ## [0.5.0](https://github.com/brandhaug/drizzle-spanner/compare/v0.4.0...v0.5.0) (2026-12-24)
 
 
