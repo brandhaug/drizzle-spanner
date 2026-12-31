@@ -112,9 +112,9 @@
     "expect": "30.5.2",
     "jest-mock": "30.5.2",
     "lint-staged": "17.7.1",
-    "oxfmt": "0.79.0",
-    "oxlint": "1.94.0",
-    "oxlint-tsgolint": "7.0.2008",
+    "oxfmt": "0.85.0",
+    "oxlint": "1.100.0",
+    "oxlint-tsgolint": "7.1.2000",
     "testcontainers": "12.2.4",
     "typescript": "7.1.2"
   }
